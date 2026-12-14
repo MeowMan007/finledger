@@ -79,15 +79,26 @@ docker build -t finledger:prod .
 docker run --rm -p 8000:8000 -e COOKIE_SECURE=false finledger:prod
 ```
 
-### Automatic Wakeup & Keep-Alive
+### Automatic wakeup and keep-alive
 
-Render free Web Services spin down after 15 minutes of inactivity. This project includes three layers to keep the service responsive:
+The Render Blueprint enables the in-app liveness ping every 10 minutes.
+It uses Render's `RENDER_EXTERNAL_URL` while the process is awake.
+If the app goes idle or restarts, GitHub Actions can send an independent
+request and wait for the API and database to become ready.
 
-1. **Scheduled GitHub Actions wakeup (`.github/workflows/keep-alive.yml`)**: Pings `${APP_URL}/health/ready` every 10 minutes (`*/10 * * * *`). In your GitHub repository go to **Settings → Secrets and variables → Actions → Variables** and add `APP_URL` set to your deployed Render URL (e.g. `https://finledger.onrender.com`).
-2. **In-app self-ping (`apps/api/app/keepalive.py`)**: Enabled in `render.yaml` (`ENABLE_SELF_PING=true`, `KEEP_ALIVE_INTERVAL_SECONDS=600`), using Render's automatic `RENDER_EXTERNAL_URL` (or `KEEP_ALIVE_URL`) while awake.
-3. **Cold-start frontend retry (`apps/web/src/api.ts`)**: Safe `GET` requests automatically retry transient `502`/`503`/`504` responses while a sleeping instance wakes up.
+1. In GitHub, open **Settings → Secrets and variables → Actions → Variables**
+   and set `APP_URL` to the deployed HTTPS base URL, such as
+   `https://finledger.onrender.com`.
+2. Push the workflow to the default branch. In **Actions → Render keep-alive**,
+   choose **Run workflow** to verify the URL and readiness response.
+3. GitHub will check `/health/ready` every 10 minutes and retry cold starts.
+   A run fails if the app still cannot report readiness.
 
-> Note: Render's free tier grants 750 free instance hours per month across free web services, and GitHub Actions pauses scheduled workflows on repositories with no commits for 60 days.
+Scheduled GitHub Actions runs can be delayed. Render Free can still go idle
+and is subject to the workspace's free instance-hour limit. Use paid compute
+when continuous availability matters.
+[GitHub schedule limits](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+· [Render Free limits](https://render.com/docs/free)
 
 ## Delivery status
 
