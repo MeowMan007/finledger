@@ -79,10 +79,70 @@ docker build -t finledger:prod .
 docker run --rm -p 8000:8000 -e COOKIE_SECURE=false finledger:prod
 ```
 
+### Automatic Wakeup & Keep-Alive
+
+Render free Web Services spin down after 15 minutes of inactivity. This project includes three layers to keep the service responsive:
+
+1. **Scheduled GitHub Actions wakeup (`.github/workflows/keep-alive.yml`)**: Pings `${APP_URL}/health/ready` every 10 minutes (`*/10 * * * *`). In your GitHub repository go to **Settings → Secrets and variables → Actions → Variables** and add `APP_URL` set to your deployed Render URL (e.g. `https://finledger.onrender.com`).
+2. **In-app self-ping (`apps/api/app/keepalive.py`)**: Enabled in `render.yaml` (`ENABLE_SELF_PING=true`, `KEEP_ALIVE_INTERVAL_SECONDS=600`), using Render's automatic `RENDER_EXTERNAL_URL` (or `KEEP_ALIVE_URL`) while awake.
+3. **Cold-start frontend retry (`apps/web/src/api.ts`)**: Safe `GET` requests automatically retry transient `502`/`503`/`504` responses while a sleeping instance wakes up.
+
+> Note: Render's free tier grants 750 free instance hours per month across free web services, and GitHub Actions pauses scheduled workflows on repositories with no commits for 60 days.
+
 ## Delivery status
 
 See [architecture and product plan](docs/architecture.md), [implementation backlog](docs/backlog.md), [security and operating limits](docs/security.md), and the [verification record](docs/verification.md). Phases 0 and 1 are partial. Subsequent phases remain open except for the narrow sandbox payment and journal slice described above.
 
 Live provider integrations, statutory invoices, refunds, reconciliation, bank imports, advanced forms, recurring billing, documents, email verification, password recovery, MFA, custom roles, worker dispatch, production infrastructure and regulatory readiness are pending. No production-readiness or compliance certification is claimed.
 
-See [payment collection redesign](docs/payment-collection-redesign.md) for the researched product direction, implemented workflow, financial rules and Razorpay integration requirements. The current payment pages use the local test provider. External sharing requires a hosted domain.
+See [payment collection redesign](docs/payment-collection-redesign.md) for the researched product direction, implemented workflow, financial rules and Razorpay integration requirements. Payment pages use the local simulator by default and can connect to Razorpay for a designated workspace. External sharing requires a hosted domain.
+
+### Hosted payments on Render or another Docker host
+
+The root Docker image serves the frontend and API together. Use PostgreSQL via
+`DATABASE_URL`, a public HTTPS origin, `COOKIE_SECURE=true`, and an HTTP readiness
+check at `/health/ready`. For long-lived payment records use a persistent,
+backed-up database. The included free Render Blueprint is for previewing.
+[Render free service limits](https://render.com/docs/free) and
+[Render readiness checks](https://render.com/docs/health-checks) explain the
+hosting requirements.
+
+FinLedger's built-in sandbox works without payment credentials. To connect
+Razorpay, use a dedicated workspace and set these values in the host's
+environment. Its workspace ID is available in the response from
+`/api/v1/auth/me` while signed in.
+
+| Variable | Value |
+| --- | --- |
+| `RAZORPAY_WORKSPACE_ID` | ID of the workspace that owns this merchant account |
+| `RAZORPAY_MODE` | `test` for validation or `live` for an activated merchant |
+| `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` | Matching Razorpay keys for that mode |
+| `RAZORPAY_ACCOUNT_ID` | Account ID carried in the signed Razorpay event |
+| `RAZORPAY_WEBHOOK_SECRET` | Secret configured on the matching Razorpay webhook |
+
+In Razorpay, subscribe to `payment_link.paid` at
+`https://YOUR-HOST/api/v1/webhooks/razorpay`. Run a test payment from a
+published public form and confirm the payment reference, ledger entry, and PDF
+receipt. Keep test and live deployments or workspaces separate so the reporting
+totals represent the intended environment. Live activation requires merchant
+credentials and a successful provider test on your hosted domain.
+
+FinLedger uses a server-priced Razorpay Payment Link with a stable reference
+for each submission. The signed webhook must match the merchant account,
+payment link, order, currency, amount and captured status before it posts the
+payment and opens the receipt. Repeated delivery does not duplicate the ledger
+entry. Checkout currently handles full payment capture. Refunds, disputes,
+expired links and settlement reconciliation require separate workflows.
+[Razorpay Payment Links](https://razorpay.com/docs/api/payments/payment-links/create-standard)
+and [webhook validation](https://razorpay.com/docs/webhooks/validate-test).
+
+### Direct UPI payments
+
+Enter your merchant UPI ID in the form builder to generate a QR and app link
+for each bill. After paying, the customer submits a 12-digit UPI reference
+and a PNG, JPEG, or WebP screenshot up to 3 MB. Open the payment in **Payments**
+or **Overview** to review the proof. Screenshots are stored in the database,
+and the screenshot route requires workspace access.
+
+A proof submission stays pending and does not count as collected or release
+a paid receipt. Overview separates live payment records from test activity.

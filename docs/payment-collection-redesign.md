@@ -38,11 +38,20 @@ Prices use integer minor units. The current rule applies a fixed discount before
 
 Published definitions are immutable at the database layer. Tenant policies cover page definitions and submissions. Capability lookup tables expose no public enumeration endpoints. Publishing and submission use idempotency keys. Public payer audit entries have no authenticated staff actor, so they cannot be mistaken for an owner action.
 
-## Connecting Razorpay
+## Hosted checkout and payment confirmation
 
-The current checkout remains the existing local test provider. An operational Razorpay integration requires merchant credentials, provider order persistence and a publicly reachable webhook endpoint. The production design should create the provider order from the published bill, launch Standard Checkout with the public key, and verify the returned signature using the server-stored order ID. Captured status must be confirmed before issuing the receipt. [Standard Checkout integration](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps)
+| Provider | Documented pattern | FinLedger implementation |
+| --- | --- | --- |
+| [Razorpay Payment Links](https://razorpay.com/docs/api/payments/payment-links/create-standard) | Create a hosted payment link for a unique merchant reference and a specific amount | Persist one hosted checkout link per payment response. Calculate the amount from the saved bill on the server. |
+| [Stripe Checkout](https://docs.stripe.com/checkout/fulfillment) | Confirm payment on the server, including payments that complete after checkout | Show a pending state after opening the hosted page. Update the form and receipt when the server confirms capture. |
+| [Cashfree webhook idempotency](https://www.cashfree.com/docs/payments/online/webhooks/webhook-indempotency) | Recognize final payment events and make repeat delivery safe | Reuse the stored payment reference and apply the capture once in the same transaction as the ledger and audit entry. |
 
-Incoming events must verify the raw-body signature, persist before acknowledgement, deduplicate by provider event ID, and tolerate delivery out of order. These requirements come directly from Razorpay's event guidance. [Webhook validation and delivery behavior](https://razorpay.com/docs/webhooks/validate-test)
+FinLedger implements the Razorpay integration for a configured merchant workspace.
+The service checks the raw-body webhook signature and account, and verifies the
+link, order, amount, currency, and capture status before issuing a receipt.
+The local simulator is the default for workspaces without provider configuration.
+See the [deployment instructions](../README.md#hosted-payments-on-render-or-another-docker-host)
+for setup and staging validation.
 
 ## Next product increments
 
