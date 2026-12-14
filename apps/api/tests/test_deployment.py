@@ -1,8 +1,9 @@
 from pathlib import Path
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.database import normalize_database_url
+from app.database import normalize_database_url, resolve_database_url
 from app.keepalive import keepalive_interval_seconds, keepalive_lifespan, resolve_keepalive_url
 from app.main import mount_frontend_spa
 
@@ -12,6 +13,21 @@ def test_normalize_database_url():
     assert normalize_database_url('postgresql://u:p@host/db') == 'postgresql+psycopg://u:p@host/db'
     assert normalize_database_url('postgresql+psycopg://u:p@host/db') == 'postgresql+psycopg://u:p@host/db'
     assert normalize_database_url('sqlite:///./finledger.db') == 'sqlite:///./finledger.db'
+
+
+def test_render_requires_postgres_without_breaking_local_sqlite(monkeypatch):
+    monkeypatch.delenv('RENDER', raising=False)
+    monkeypatch.delenv('DATABASE_URL', raising=False)
+    assert resolve_database_url() == 'sqlite:///./finledger.db'
+
+    monkeypatch.setenv('RENDER', 'true')
+    for invalid in ('', 'sqlite:////tmp/finledger.db', 'not-a-connection-string', 'postgresql://'):
+        monkeypatch.setenv('DATABASE_URL', invalid)
+        with pytest.raises(RuntimeError, match='Render requires DATABASE_URL to point to PostgreSQL'):
+            resolve_database_url()
+
+    monkeypatch.setenv('DATABASE_URL', 'postgres://user:pass@db.internal/finledger')
+    assert resolve_database_url() == 'postgresql+psycopg://user:pass@db.internal/finledger'
 
 
 def test_mount_frontend_spa_serves_index_assets_and_blocks_api_fallback(tmp_path: Path, monkeypatch):

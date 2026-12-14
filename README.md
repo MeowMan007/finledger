@@ -72,11 +72,19 @@ This repository is ready for one-click deployment on [Render](https://render.com
    - `FRONTEND_DIST_DIR`: `/app/static`.
    - Health check path: `/health/ready`.
 
+For a web service created manually, open the Render PostgreSQL database and
+copy its **Internal Database URL** from the **Connect** menu. In the web
+service's **Environment** tab, add `DATABASE_URL` with that value, then save
+and redeploy. Use a database in the same Render workspace and region. The
+connection string contains credentials and belongs in Render's environment
+settings. If startup reports an SQLite file error, check that the service
+received the PostgreSQL URL. The Blueprint supplies it automatically.
+
 To build and test the unified production container locally:
 
 ```powershell
 docker build -t finledger:prod .
-docker run --rm -p 8000:8000 -e COOKIE_SECURE=false finledger:prod
+docker run --rm -p 8000:8000 -e COOKIE_SECURE=false -e DATABASE_URL=sqlite:////tmp/finledger-smoke.db finledger:prod
 ```
 
 ### Automatic wakeup and keep-alive
