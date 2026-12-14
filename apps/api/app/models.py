@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from uuid import uuid4
-from sqlalchemy import String, Integer, BigInteger, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, JSON, ForeignKeyConstraint
+from sqlalchemy import String, Integer, BigInteger, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, JSON, ForeignKeyConstraint, LargeBinary
 from sqlalchemy.orm import Mapped, mapped_column
 from .database import Base
 
@@ -59,15 +59,28 @@ class Product(TenantRecord, Base):
 
 class Payment(TenantRecord, Base):
     __tablename__ = 'payments'
-    __table_args__ = (UniqueConstraint('org_id', 'idempotency_key'), UniqueConstraint('org_id', 'id'), CheckConstraint('amount > 0'), ForeignKeyConstraint(['org_id', 'customer_id'], ['customers.org_id', 'customers.id']))
+    __table_args__ = (UniqueConstraint('org_id', 'idempotency_key'), UniqueConstraint('org_id', 'id'), UniqueConstraint('org_id', 'upi_bank_reference', name='uq_payments_upi_bank_reference'), CheckConstraint('amount > 0'), ForeignKeyConstraint(['org_id', 'customer_id'], ['customers.org_id', 'customers.id']))
     customer_id: Mapped[str]
     amount: Mapped[int] = mapped_column(BigInteger)
     currency: Mapped[str] = mapped_column(default='INR')
     description: Mapped[str] = mapped_column(String(500))
     method: Mapped[str]
     state: Mapped[str] = mapped_column(default='pending')
+    upi_claim: Mapped[str | None]
+    upi_bank_reference: Mapped[str | None]
+    provider_link_id: Mapped[str | None] = mapped_column(unique=True)
+    provider_checkout_url: Mapped[str | None]
+    provider_payment_id: Mapped[str | None] = mapped_column(unique=True)
     evidence: Mapped[str] = mapped_column(default='sandbox')
     idempotency_key: Mapped[str]
+
+class UpiProof(Base):
+    __tablename__ = 'upi_payment_proofs'
+    __table_args__ = (ForeignKeyConstraint(['org_id', 'payment_id'], ['payments.org_id', 'payments.id']),)
+    org_id: Mapped[str] = mapped_column(primary_key=True)
+    payment_id: Mapped[str] = mapped_column(primary_key=True)
+    screenshot: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
 
 class Journal(TenantRecord, Base):
     __tablename__ = 'journals'

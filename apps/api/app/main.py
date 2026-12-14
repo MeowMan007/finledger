@@ -5,6 +5,7 @@ import time
 from collections import defaultdict, deque
 from datetime import timedelta
 from pathlib import Path
+from typing import Literal
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, Header, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -12,12 +13,14 @@ from sqlalchemy import or_, select, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
 from .database import database
-from .models import User, Organization, Membership, Customer, Product, Payment, Journal, Audit, now
+from .keepalive import keepalive_lifespan
+from .razorpay_checkout import checkout_evidence
+from .models import User, Organization, Membership, Customer, Product, Payment, UpiProof, Journal, Audit, now
 from .schemas import Register, Login, OrganizationInput, CustomerInput, ProductInput, PaymentInput, Outcome
 from .security import hasher, DUMMY_HASH, verify_password, issue_session, current_user, membership
 from .services import audit, create_payment, resolve_sandbox_payment
 
-app = FastAPI(title='FinLedger', version='0.1.0', description='Sandbox financial operations foundation. All amounts are integer minor units.')
+app = FastAPI(title='FinLedger', version='0.1.0', description='Sandbox financial operations foundation. All amounts are integer minor units.', lifespan=keepalive_lifespan)
 from .collection_pages import router as collection_router
 app.include_router(collection_router)
 attempts = defaultdict(deque)
@@ -80,7 +83,7 @@ def login(data: Login, response: Response, db: DBSession = Depends(database, sco
 @app.get('/api/v1/auth/me')
 def me(request: Request, user=Depends(current_user), db: DBSession = Depends(database, scope="function")):
     organizations = db.execute(select(Organization, Membership.role).join(Membership, Membership.org_id == Organization.id).where(Membership.user_id == user.id)).all()
-    return {'name': user.name, 'email': user.email, 'csrf': request.state.session.csrf, 'organizations': [{'id': org.id, 'name': org.name, 'mode': org.mode, 'role': role} for org, role in organizations]}
+    return {'name': user.name, 'email': user.email, 'csrf': request.state.session.csrf, 'organizations': [{'id': org.id, 'name': org.name, 'mode': checkout_evidence(org.id), 'role': role} for org, role in organizations]}
 
 @app.post('/api/v1/auth/logout')
 def logout(request: Request, response: Response, user=Depends(current_user), db: DBSession = Depends(database, scope="function")):
@@ -99,19 +102,43 @@ def organization(data: OrganizationInput, user=Depends(current_user), db: DBSess
 def serialize(record):
     return {column.name: getattr(record, column.name) for column in record.__table__.columns}
 
-def collection(db, model, org_id, search, page, size):
+def payment_source(source):
+    if source == 'live':
+        return Payment.evidence.in_(('upi_direct', 'razorpay_live'))
+    if source == 'test':
+        return Payment.evidence.in_(('sandbox', 'razorpay_test'))
+    return True
+
+
+def collection(db, model, org_id, search, page, size, source='all'):
     query = select(model).where(model.org_id == org_id)
+    if model is Payment:
+        query = query.where(payment_source(source))
     if search:
         if model is Customer:
             query = query.where(or_(Customer.name.ilike(f'%{search}%'), Customer.email.ilike(f'%{search}%'), Customer.phone.ilike(f'%{search}%')))
         elif model is Payment:
-            query = query.where(or_(Payment.description.ilike(f'%{search}%'), Payment.id.ilike(f'%{search}%')))
+            pattern = f'%{search}%'
+            query = query.where(or_(
+                Payment.description.ilike(pattern),
+                Payment.id.ilike(pattern),
+                Payment.upi_claim.ilike(pattern),
+                Payment.upi_bank_reference.ilike(pattern),
+                Payment.provider_payment_id.ilike(pattern),
+            ))
         else:
             field = model.name if hasattr(model, 'name') else model.description
             query = query.where(field.ilike(f'%{search}%'))
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(model.created_at.desc(), model.id).offset((page - 1) * size).limit(size)).all()
-    return {'items': [serialize(row) for row in rows], 'total': total, 'page': page, 'size': size}
+    items = [serialize(row) for row in rows]
+    if model is Payment and items:
+        proof_ids = set(db.scalars(select(UpiProof.payment_id).where(
+            UpiProof.org_id == org_id, UpiProof.payment_id.in_([row.id for row in rows]),
+        )))
+        for item in items:
+            item['upi_proof_received'] = item['id'] in proof_ids
+    return {'items': items, 'total': total, 'page': page, 'size': size}
 
 @app.get('/api/v1/organizations/{org_id}/customers')
 def customers(org_id: str, search: str = '', page: int = Query(1, ge=1), size: int = Query(25, ge=1, le=100), member=Depends(membership), db: DBSession = Depends(database, scope="function")):
@@ -139,11 +166,13 @@ def add_product(org_id: str, data: ProductInput, member=Depends(membership), db:
     return serialize(product)
 
 @app.get('/api/v1/organizations/{org_id}/payments')
-def payments(org_id: str, search: str = '', page: int = Query(1, ge=1), size: int = Query(25, ge=1, le=100), member=Depends(membership), db: DBSession = Depends(database, scope="function")):
-    return collection(db, Payment, org_id, search, page, size)
+def payments(org_id: str, search: str = '', source: Literal['all', 'live', 'test'] = 'all', page: int = Query(1, ge=1), size: int = Query(25, ge=1, le=100), member=Depends(membership), db: DBSession = Depends(database, scope="function")):
+    return collection(db, Payment, org_id, search, page, size, source)
 
 @app.post('/api/v1/organizations/{org_id}/payments', status_code=201)
 def add_payment(org_id: str, data: PaymentInput, idempotency_key: str = Header(min_length=16, max_length=120), member=Depends(membership), db: DBSession = Depends(database, scope="function")):
+    if checkout_evidence(org_id) != 'sandbox':
+        raise HTTPException(409, 'Use a published payment page for hosted checkout')
     return serialize(create_payment(db, member, data, idempotency_key))
 
 @app.post('/api/v1/organizations/{org_id}/payments/{payment_id}/simulate')
@@ -160,22 +189,22 @@ def activity(org_id: str, member=Depends(membership), db: DBSession = Depends(da
     return {'items': [serialize(row) for row in records]}
 
 @app.get('/api/v1/organizations/{org_id}/overview')
-def overview(org_id: str, days: int = Query(30, ge=1, le=365), member=Depends(membership), db: DBSession = Depends(database, scope="function")):
+def overview(org_id: str, source: Literal['all', 'live', 'test'] = 'all', days: int = Query(30, ge=1, le=365), member=Depends(membership), db: DBSession = Depends(database, scope="function")):
     start = now() - timedelta(days=days)
-    totals = db.execute(select(Payment.state, func.sum(Payment.amount), func.count()).where(Payment.org_id == org_id, Payment.created_at >= start).group_by(Payment.state)).all()
+    totals = db.execute(select(Payment.state, func.sum(Payment.amount), func.count()).where(Payment.org_id == org_id, Payment.created_at >= start, payment_source(source)).group_by(Payment.state)).all()
     amounts = {state: amount for state, amount, count in totals}
     counts = {state: count for state, amount, count in totals}
-    daily = db.execute(select(func.date(Payment.created_at), func.sum(Payment.amount)).where(Payment.org_id == org_id, Payment.state == 'captured', Payment.created_at >= start).group_by(func.date(Payment.created_at)).order_by(func.date(Payment.created_at))).all()
-    methods = db.execute(select(Payment.method, func.sum(Payment.amount)).where(Payment.org_id == org_id, Payment.state == 'captured', Payment.created_at >= start).group_by(Payment.method)).all()
+    daily = db.execute(select(func.date(Payment.created_at), func.sum(Payment.amount)).where(Payment.org_id == org_id, Payment.state == 'captured', Payment.created_at >= start, payment_source(source)).group_by(func.date(Payment.created_at)).order_by(func.date(Payment.created_at))).all()
+    methods = db.execute(select(Payment.method, func.sum(Payment.amount)).where(Payment.org_id == org_id, Payment.state == 'captured', Payment.created_at >= start, payment_source(source)).group_by(Payment.method)).all()
     return {'currency': 'INR', 'captured': amounts.get('captured', 0), 'pending': amounts.get('pending', 0), 'failed': amounts.get('failed', 0), 'count': sum(counts.values()), 'captured_count': counts.get('captured', 0), 'daily': [{'date': str(date), 'amount': amount} for date, amount in daily], 'methods': [{'method': method, 'amount': amount} for method, amount in methods]}
 
 @app.get('/api/v1/organizations/{org_id}/export')
 def export(org_id: str, member=Depends(membership), db: DBSession = Depends(database, scope="function")):
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(['Payment ID', 'Amount (paise)', 'Currency', 'State', 'Evidence', 'Created at'])
+    writer.writerow(['Payment ID', 'Amount (paise)', 'Currency', 'State', 'Evidence', 'Confirmed reference', 'Created at'])
     for payment in db.scalars(select(Payment).where(Payment.org_id == org_id).order_by(Payment.created_at).limit(10000)):
-        writer.writerow([payment.id, payment.amount, payment.currency, payment.state, payment.evidence, payment.created_at.isoformat()])
+        writer.writerow([payment.id, payment.amount, payment.currency, payment.state, payment.evidence, payment.upi_bank_reference or payment.provider_payment_id or '', payment.created_at.isoformat()])
     return StreamingResponse(iter([output.getvalue()]), media_type='text/csv', headers={'Content-Disposition': 'attachment; filename="finledger-payments.csv"'})
 
 

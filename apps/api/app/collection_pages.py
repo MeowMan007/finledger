@@ -11,7 +11,7 @@ from typing import Literal
 from urllib.parse import urlparse
 from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import Field, EmailStr, model_validator, TypeAdapter, ValidationError
 from sqlalchemy import ForeignKey, ForeignKeyConstraint, JSON, UniqueConstraint, select, text, func
 from sqlalchemy.orm import Mapped, mapped_column, Session
@@ -20,10 +20,13 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 
 from .database import Base, database
-from .models import TenantRecord, Organization, Membership, Customer, Payment
+from .models import TenantRecord, Organization, Membership, Customer, Payment, UpiProof
 from .schemas import Input
 from .security import membership
-from .services import audit, create_payment, resolve_sandbox_payment
+from .services import audit, create_payment, resolve_payment, resolve_sandbox_payment
+from .direct_upi import qr_svg, upi_uri
+from .upi_proof import ProofInput, clean_screenshot, read_proof
+from .razorpay_checkout import checkout_evidence, configuration, get_or_create_link, link_matches, signature_matches
 from .schemas import PaymentInput
 
 router = APIRouter(prefix='/api/v1')
@@ -156,6 +159,7 @@ class PageInput(Input):
     discount: int = Field(default=0, strict=True, ge=0)
     note: str = Field(default='', max_length=1000)
     audience: Literal['public', 'customer'] = 'public'
+    upi_id: str = Field(default='', max_length=120, pattern=r'^(?:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+)?$')
     collect_phone: bool = False
     tracking_field: Literal['email', 'phone'] = 'email'
     require_email: bool = True
@@ -331,8 +335,8 @@ def responses(org_id: str, page_id: str, member=Depends(membership), db: Session
     page = db.scalar(select(CollectionPage).where(CollectionPage.id == page_id, CollectionPage.org_id == org_id))
     if not page:
         raise HTTPException(404, 'Payment page not found')
-    rows = db.execute(select(Submission, Payment.state, Payment.amount, CollectionPage.definition).join(Payment, Payment.id == Submission.payment_id).join(CollectionPage, CollectionPage.id == Submission.page_id).where(Submission.org_id == org_id, func.coalesce(CollectionPage.root_id, CollectionPage.id) == (page.root_id or page.id)).order_by(Submission.created_at.desc()).limit(100)).all()
-    return {'items': [{'id': row.id, 'payment_id': row.payment_id, 'name': row.name, 'email': row.email, 'phone': row.phone, 'tracking_key': row.phone if definition.get('tracking_field') == 'phone' else (row.email or row.phone), 'answers': {q['label']: format_answer(q, row.answers.get(q['id'], '')) for q in definition['questions'] if q['kind'] != 'section'}, 'identifiers': {q['label']: format_answer(q, row.answers.get(q['id'], '')) for q in definition['questions'] if q.get('identifier')}, 'selected_items': row.selected_items or definition['items'], 'state': state, 'amount': amount, 'created_at': row.created_at} for row, state, amount, definition in rows]}
+    rows = db.execute(select(Submission, Payment.state, Payment.amount, CollectionPage.definition, Payment.evidence, Payment.provider_payment_id).join(Payment, Payment.id == Submission.payment_id).join(CollectionPage, CollectionPage.id == Submission.page_id).where(Submission.org_id == org_id, func.coalesce(CollectionPage.root_id, CollectionPage.id) == (page.root_id or page.id)).order_by(Submission.created_at.desc()).limit(100)).all()
+    return {'items': [{'id': row.id, 'payment_id': row.payment_id, 'evidence': evidence, 'provider_reference': provider_reference, 'name': row.name, 'email': row.email, 'phone': row.phone, 'tracking_key': row.phone if definition.get('tracking_field') == 'phone' else (row.email or row.phone), 'answers': {q['label']: format_answer(q, row.answers.get(q['id'], '')) for q in definition['questions'] if q['kind'] != 'section'}, 'identifiers': {q['label']: format_answer(q, row.answers.get(q['id'], '')) for q in definition['questions'] if q.get('identifier')}, 'selected_items': row.selected_items or definition['items'], 'state': state, 'amount': amount, 'created_at': row.created_at} for row, state, amount, definition, evidence, provider_reference in rows]}
 
 @router.get('/organizations/{org_id}/payment-pages/{page_id}/phone-summary')
 def phone_summary(org_id: str, page_id: str, member=Depends(membership), db: Session = Depends(database, scope="function")):
@@ -381,10 +385,14 @@ def phone_history(org_id: str, phone: str, member=Depends(membership), db: Sessi
     stats = db.execute(select(Payment.state, func.count(), func.sum(Payment.amount)).select_from(Submission).join(Payment, Payment.id == Submission.payment_id).where(Submission.org_id == org_id, Submission.phone == normalized).group_by(Payment.state)).all()
     return {'phone': normalized, 'responses': sum(count for _, count, _ in stats), 'paid': sum(count for state, count, _ in stats if state == 'captured'), 'collected': sum(amount for state, _, amount in stats if state == 'captured'), 'items': [{'id': row.id, 'reference': row.payment_id, 'name': row.name, 'email': row.email, 'title': title, 'state': state, 'amount': amount, 'created_at': row.created_at} for row, state, amount, title in rows]}
 
+def page_checkout_mode(page):
+    return 'upi_direct' if page.definition.get('upi_id') else checkout_evidence(page.org_id)
+
+
 @router.get('/public/pages/{token}')
 def view_page(token: str, db: Session = Depends(database, scope="function")):
     page = public_page(db, token)
-    return {**page.definition, **totals(page.definition), 'mode': 'test', 'page_version': page.id}
+    return {**page.definition, **totals(page.definition), 'mode': page_checkout_mode(page), 'page_version': page.id}
 
 @router.post('/public/pages/{token}/submit', status_code=201)
 def submit(token: str, data: Answers, idempotency_key: str = Header(min_length=16, max_length=120), db: Session = Depends(database, scope="function")):
@@ -462,6 +470,9 @@ def submit(token: str, data: Answers, idempotency_key: str = Header(min_length=1
         db.flush()
     actor = SimpleNamespace(org_id=page.org_id, user_id=None)
     payment = create_payment(db, actor, PaymentInput(customer_id=customer.id, amount=bill['total'], description=page.title, method='upi'), operation)
+    payment.evidence = page_checkout_mode(page)
+    if payment.evidence.startswith('razorpay_'):
+        payment.method = 'razorpay'
     receipt_token = secrets.token_urlsafe(32)
     submission = Submission(org_id=page.org_id, page_id=page.id, payment_id=payment.id, name=data.name, email=email_value, phone=data.phone, answers=data.answers, selected_items=bill['items'], operation_key=operation, fingerprint=fingerprint, receipt_token=receipt_token)
     db.add(submission)
@@ -473,17 +484,177 @@ def submit(token: str, data: Answers, idempotency_key: str = Header(min_length=1
 def session_status(token: str, db: Session = Depends(database, scope="function")):
     submission, payment, page = public_submission(db, token)
     effective_definition = {**page.definition, 'items': submission.selected_items or page.definition['items']}
-    return {'state': payment.state, 'amount': payment.amount, 'title': page.title, 'business_name': page.definition['business_name'], 'name': submission.name, 'reference': payment.id, 'mode': 'test', 'definition': {**effective_definition, **totals(effective_definition), 'mode': 'test'}}
+    proof_received = payment.evidence == 'upi_direct' and has_upi_proof(db, page.org_id, payment.id)
+    return {'upi_proof_received': proof_received, 'state': payment.state, 'amount': payment.amount, 'title': page.title, 'business_name': page.definition['business_name'], 'name': submission.name, 'reference': payment.id, 'mode': payment.evidence, 'provider_reference': payment.provider_payment_id or payment.upi_bank_reference, 'upi_claim': payment.upi_claim, 'upi_uri': upi_uri(payment, page.definition) if payment.evidence == 'upi_direct' and payment.state == 'pending' else None, 'definition': {**effective_definition, **totals(effective_definition), 'mode': payment.evidence}}
 
 @router.post('/public/sessions/{token}/test-payment')
 def test_payment(token: str, db: Session = Depends(database, scope="function")):
     submission, payment, page = public_submission(db, token)
     org = db.get(Organization, page.org_id)
-    if org.mode != 'sandbox':
+    if org.mode != 'sandbox' or checkout_evidence(page.org_id) != 'sandbox':
         raise HTTPException(409, 'Test checkout is unavailable in this workspace')
     actor = SimpleNamespace(org_id=page.org_id, user_id=None)
     resolve_sandbox_payment(db, actor, payment.id, 'captured')
     return {'state': 'captured'}
+
+class UpiReference(Input):
+    reference: str = Field(pattern=r'^[0-9]{12}$')
+
+
+@router.get('/public/sessions/{token}/upi-qr.svg')
+def direct_upi_qr(token: str, db: Session = Depends(database, scope='function')):
+    _, payment, page = public_submission(db, token)
+    if payment.evidence != 'upi_direct' or payment.state != 'pending':
+        raise HTTPException(404, 'UPI QR is unavailable')
+    return Response(qr_svg(upi_uri(payment, page.definition)), media_type='image/svg+xml')
+
+
+def has_upi_proof(db, org_id, payment_id):
+    return db.scalar(select(UpiProof.payment_id).where(
+        UpiProof.org_id == org_id, UpiProof.payment_id == payment_id,
+    )) is not None
+
+
+@router.post('/public/sessions/{token}/upi-proof')
+def submit_upi_proof(token: str, data: ProofInput = Depends(read_proof),
+                     db: Session = Depends(database, scope='function')):
+    _, payment, page = public_submission(db, token)
+    payment = db.scalar(select(Payment).where(Payment.id == payment.id, Payment.org_id == page.org_id)
+                        .with_for_update().execution_options(populate_existing=True))
+    if payment.evidence != 'upi_direct' or payment.state != 'pending':
+        raise HTTPException(409, 'This payment is not accepting proof')
+    image = clean_screenshot(data.screenshot)
+    proof = db.get(UpiProof, (page.org_id, payment.id))
+    if proof is None:
+        proof = UpiProof(org_id=page.org_id, payment_id=payment.id)
+        db.add(proof)
+    proof.screenshot = image
+    payment.upi_claim = data.reference
+    audit(db, SimpleNamespace(org_id=page.org_id, user_id=None), 'payment.proof_submitted', payment.id)
+    return {'reference': data.reference, 'upi_proof_received': True}
+
+
+@router.get('/organizations/{org_id}/payments/{payment_id}/upi-proof')
+def view_upi_proof(org_id: str, payment_id: str, member=Depends(membership),
+                   db: Session = Depends(database, scope='function')):
+    screenshot = db.scalar(select(UpiProof.screenshot).where(
+        UpiProof.org_id == org_id, UpiProof.payment_id == payment_id,
+    ))
+    if screenshot is None:
+        raise HTTPException(404, 'Payment screenshot not found')
+    return Response(screenshot, media_type='image/jpeg', headers={
+        'Content-Disposition': 'inline; filename="upi-payment-proof.jpg"',
+    })
+
+
+@router.post('/public/sessions/{token}/upi-reference')
+def report_upi_reference(token: str, data: UpiReference, db: Session = Depends(database, scope='function')):
+    _, payment, page = public_submission(db, token)
+    payment = db.scalar(select(Payment).where(Payment.id == payment.id, Payment.org_id == page.org_id)
+                        .with_for_update().execution_options(populate_existing=True))
+    if payment.evidence != 'upi_direct' or payment.state != 'pending':
+        raise HTTPException(409, 'This payment is not awaiting a bank reference')
+    if has_upi_proof(db, page.org_id, payment.id):
+        raise HTTPException(409, 'Update the reference and screenshot together')
+    payment.upi_claim = data.reference
+    return {'reference': payment.upi_claim}
+
+
+@router.post('/organizations/{org_id}/payments/{payment_id}/confirm-upi')
+def confirm_direct_upi(org_id: str, payment_id: str, data: UpiReference,
+                       member=Depends(membership), db: Session = Depends(database, scope='function')):
+    payment = db.scalar(select(Payment).where(Payment.id == payment_id, Payment.org_id == org_id).with_for_update())
+    if not payment:
+        raise HTTPException(404, 'Payment not found')
+    if payment.evidence != 'upi_direct' or not payment.upi_claim or payment.upi_claim != data.reference:
+        raise HTTPException(409, 'The bank reference must match the one submitted by the payer')
+    if has_upi_proof(db, org_id, payment.id):
+        raise HTTPException(409, 'Evidence submissions are for review')
+    payment.upi_bank_reference = data.reference
+    resolve_payment(db, member, payment, 'captured')
+    return {'id': payment.id, 'state': payment.state, 'upi_bank_reference': payment.upi_bank_reference}
+
+
+@router.post('/public/sessions/{token}/hosted-checkout')
+def hosted_checkout(token: str, db: Session = Depends(database, scope='function')):
+    _, payment, page = public_submission(db, token)
+    config = configuration()
+    if not config or config.workspace != page.org_id or payment.evidence != config.evidence:
+        raise HTTPException(409, 'Hosted checkout is unavailable for this payment')
+    payment = db.scalar(select(Payment).where(Payment.id == payment.id, Payment.org_id == page.org_id)
+                        .with_for_update().execution_options(populate_existing=True))
+    if payment.state != 'pending':
+        raise HTTPException(409, 'This payment is already resolved. Refresh to see its status.')
+    if not payment.provider_checkout_url:
+        link = get_or_create_link(config, payment)
+        payment.provider_link_id = link['id']
+        payment.provider_checkout_url = link['short_url']
+    return {'url': payment.provider_checkout_url}
+
+
+async def read_webhook(request: Request):
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > 256 * 1024:
+            raise HTTPException(413, 'Webhook body is too large')
+    return bytes(body)
+
+
+@router.post('/webhooks/razorpay')
+def confirm_razorpay(
+    raw: bytes = Depends(read_webhook),
+    x_razorpay_signature: str = Header(default='', max_length=128),
+    db: Session = Depends(database, scope='function'),
+):
+    config = configuration()
+    if not config:
+        raise HTTPException(404, 'Razorpay is not configured')
+    if not signature_matches(raw, x_razorpay_signature, config):
+        raise HTTPException(401, 'Invalid Razorpay signature')
+    try:
+        event = json.loads(raw)
+        if event['account_id'] != config.account:
+            raise HTTPException(403, 'Unexpected Razorpay account')
+        if event['event'] != 'payment_link.paid':
+            return {'received': True}
+        link = event['payload']['payment_link']['entity']
+        capture = event['payload']['payment']['entity']
+        reference = link['reference_id']
+        capture_id = capture['id']
+        if not isinstance(reference, str) or not isinstance(capture_id, str) or not re.fullmatch(r'pay_[A-Za-z0-9]+', capture_id):
+            raise ValueError('Invalid references')
+    except (ValueError, TypeError, KeyError):
+        raise HTTPException(400, 'Invalid Razorpay event') from None
+
+    tenant(db, config.workspace)
+    payment = db.scalar(select(Payment).where(Payment.id == reference, Payment.org_id == config.workspace).with_for_update())
+    if not payment or payment.evidence != config.evidence:
+        return {'received': True}
+    if not payment.provider_link_id:
+        raise HTTPException(503, 'Checkout setup has not finished')
+    if (
+        link.get('id') != payment.provider_link_id
+        or not link_matches(link, payment)
+        or link.get('status') != 'paid'
+        or link.get('amount_paid') != payment.amount
+        or capture.get('status') != 'captured'
+        or capture.get('currency') != payment.currency
+        or capture.get('amount') != payment.amount
+        or not link.get('order_id')
+        or capture.get('order_id') != link['order_id']
+    ):
+        raise HTTPException(409, 'Razorpay confirmation does not match the payment')
+    if payment.provider_payment_id and payment.provider_payment_id != capture_id:
+        raise HTTPException(409, 'Payment already has a different capture reference')
+    payment.provider_payment_id = capture_id
+    method = capture.get('method')
+    if method in ('upi', 'card', 'netbanking', 'wallet', 'emi', 'paylater'):
+        payment.method = method
+    actor = SimpleNamespace(org_id=config.workspace, user_id=None)
+    resolve_payment(db, actor, payment, 'captured')
+    return {'received': True}
+
 
 @router.get('/public/sessions/{token}/receipt.pdf')
 def receipt(token: str, db: Session = Depends(database, scope="function")):
@@ -500,7 +671,11 @@ def receipt(token: str, db: Session = Depends(database, scope="function")):
     items = submission.selected_items or page.definition['items']
     effective_definition = {**page.definition, 'items': items}
     accent = page.definition.get('accent_color', '#176B57')
-    content = [Paragraph('PAYMENT RECEIPT', styles['Title']), Spacer(1, 12), Paragraph('TEST PAYMENT - no funds transferred', styles['Heading3']), Paragraph(escape(page.definition['business_name']), styles['Heading2']), Paragraph(escape(page.title), styles['Normal']), Spacer(1, 20), Paragraph('Receipt reference ' + payment.id, styles['Normal']), Paragraph('Customer ' + ' / '.join(contact_parts), styles['Normal']), Spacer(1, 20)]
+    content = [Paragraph('PAYMENT RECEIPT', styles['Title']), Spacer(1, 12), Paragraph('Bank receipt confirmed by merchant' if payment.evidence == 'upi_direct' else ('Verified by Razorpay' if payment.evidence == 'razorpay_live' else 'TEST PAYMENT - no funds transferred'), styles['Heading3']), Paragraph(escape(page.definition['business_name']), styles['Heading2']), Paragraph(escape(page.title), styles['Normal']), Spacer(1, 20), Paragraph('Receipt reference ' + payment.id, styles['Normal']), Paragraph('Customer ' + ' / '.join(contact_parts), styles['Normal']), Spacer(1, 20)]
+    if payment.upi_bank_reference:
+        content.insert(7, Paragraph('Bank reference ' + payment.upi_bank_reference, styles['Normal']))
+    if payment.provider_payment_id:
+        content.insert(7, Paragraph('Razorpay reference ' + escape(payment.provider_payment_id), styles['Normal']))
     rows = [['Description', 'Qty', 'Unit price (INR)', 'Amount (INR)']]
     for item in items:
         rows.append([Paragraph(escape(item['name']), styles['Normal']), str(item['quantity']), f"{Decimal(item['unit_price']) / 100:,.2f}", f"{Decimal(item['unit_price'] * item['quantity']) / 100:,.2f}"])

@@ -26,6 +26,10 @@ def resolve_sandbox_payment(db, member, payment_id, outcome):
         raise HTTPException(404, 'Payment not found')
     if payment.evidence != 'sandbox':
         raise HTTPException(409, 'Only sandbox records can be simulated')
+    return resolve_payment(db, member, payment, outcome)
+
+
+def resolve_payment(db, member, payment, outcome):
     if payment.state == outcome:
         return payment
     if payment.state != 'pending':
@@ -35,7 +39,7 @@ def resolve_sandbox_payment(db, member, payment_id, outcome):
         raise HTTPException(409, 'Payment was resolved concurrently')
     if outcome == 'captured':
         # Unallocated collections are liabilities until their accounting purpose is known.
-        db.add(Journal(org_id=member.org_id, source_id=payment.id, description=payment.description, currency=payment.currency, amount=payment.amount, debit_account='Gateway clearing', credit_account='Unallocated customer receipts'))
+        db.add(Journal(org_id=member.org_id, source_id=payment.id, description=payment.description, currency=payment.currency, amount=payment.amount, debit_account='Bank' if payment.evidence == 'upi_direct' else 'Gateway clearing', credit_account='Unallocated customer receipts'))
     db.add(Outbox(org_id=member.org_id, event_key=f'{payment.id}.{outcome}', kind=f'payment.{outcome}', payload={'payment_id': payment.id}))
     audit(db, member, f'payment.{outcome}', payment.id)
     db.flush()

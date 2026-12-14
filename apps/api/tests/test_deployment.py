@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.database import normalize_database_url
+from app.keepalive import keepalive_interval_seconds, keepalive_lifespan, resolve_keepalive_url
 from app.main import mount_frontend_spa
 
 
@@ -36,3 +37,30 @@ def test_mount_frontend_spa_serves_index_assets_and_blocks_api_fallback(tmp_path
         assert client.get('/assets/app.js').status_code == 200
         assert client.get('/api/v1/nonexistent').status_code == 404
         assert client.get('/health/live').json() == {'status': 'ok'}
+
+
+def test_keepalive_resolution_and_lifespan(monkeypatch):
+    monkeypatch.delenv('ENABLE_SELF_PING', raising=False)
+    monkeypatch.setenv('RENDER_EXTERNAL_URL', 'https://finledger.onrender.com')
+    assert resolve_keepalive_url() is None
+
+    monkeypatch.setenv('ENABLE_SELF_PING', 'true')
+    assert resolve_keepalive_url() == 'https://finledger.onrender.com/health/live'
+
+    monkeypatch.setenv('KEEP_ALIVE_URL', 'https://custom.example.com/health/ready')
+    assert resolve_keepalive_url() == 'https://custom.example.com/health/ready'
+
+    monkeypatch.setenv('KEEP_ALIVE_INTERVAL_SECONDS', '10')
+    assert keepalive_interval_seconds() == 60
+
+    monkeypatch.setenv('KEEP_ALIVE_INTERVAL_SECONDS', 'bad')
+    assert keepalive_interval_seconds() == 600
+
+    test_app = FastAPI(lifespan=keepalive_lifespan)
+
+    @test_app.get('/health/live')
+    def health():
+        return {'status': 'ok'}
+
+    with TestClient(test_app) as client:
+        assert client.get('/health/live').status_code == 200
