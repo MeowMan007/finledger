@@ -20,6 +20,10 @@ export type RecordRow = {
   state?: string;
   method?: string;
   evidence?: string;
+  upi_claim?: string;
+  upi_proof_received?: boolean;
+  upi_bank_reference?: string;
+  provider_payment_id?: string;
   created_at: string;
   debit_account?: string;
   credit_account?: string;
@@ -47,21 +51,43 @@ let csrf = "";
 export function setCsrf(value: string) {
   csrf = value;
 }
+const WAKEUP_DELAYS_MS = [1500, 3000, 5000];
+const TRANSIENT_STATUSES = new Set([502, 503, 504]);
+
 export async function api<T>(
   path: string,
   body?: unknown,
   key?: string,
+  retryDelays: number[] = WAKEUP_DELAYS_MS,
 ): Promise<T> {
-  const response = await fetch("/api/v1" + path, {
-    method: body === undefined ? "GET" : "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      "X-CSRF-Token": csrf,
-      ...(key ? { "Idempotency-Key": key } : {}),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  const method = body === undefined ? "GET" : "POST";
+  const maxAttempts = method === "GET" ? retryDelays.length + 1 : 1;
+  let response: Response | undefined;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      response = await fetch("/api/v1" + path, {
+        method,
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrf,
+          ...(key ? { "Idempotency-Key": key } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      if (!TRANSIENT_STATUSES.has(response.status) || attempt === maxAttempts - 1) {
+        break;
+      }
+    } catch (error) {
+      lastError = error;
+      if (attempt === maxAttempts - 1) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+  }
+  if (!response) {
+    throw lastError instanceof Error ? lastError : new Error("Unable to reach server");
+  }
   if (!response.ok) {
     const result = await response
       .json()

@@ -892,3 +892,43 @@ textarea {
   font-size: 13px;
   color: var(--muted);
 }
+.hosted-checkout {
+  display: grid;
+  gap: 14px;
+}
+.hosted-checkout h2,
+.hosted-checkout p {
+  margin: 0;
+}
+.hosted-checkout p {
+  line-height: 1.55;
+}
+.payment-proof {
+  display: grid;
+  gap: 6px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--soft);
+  text-align: left;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.payment-proof span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.hosted-checkout .payment-proof strong {
+  font-size: 25px;
+}
+
+.provider-reference { overflow-wrap: anywhere; }
+.upi-qr {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+  padding: 10px;
+  background: white;
+  border-radius: 12px;
+}

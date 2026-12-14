@@ -8,13 +8,18 @@ import {
   ExternalLink,
   FileText,
   CheckCircle2,
-  ArrowLeft,
   GripVertical,
   Type,
   ListChecks,
   ShieldCheck,
   Download,
   Eye,
+  Monitor,
+  Smartphone,
+  Palette,
+  CalendarDays,
+  GraduationCap,
+  BriefcaseBusiness,
 } from "lucide-react";
 import { api, money, toPaise, type Me } from "./api";
 import "./collections.css";
@@ -51,6 +56,7 @@ type Definition = {
   discount: number;
   tax_basis_points: number;
   audience?: "public" | "customer";
+  upi_id?: string;
   collect_phone?: boolean;
   tracking_field?: "email" | "phone";
   require_email?: boolean;
@@ -328,9 +334,8 @@ export function Builder({
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [orgId, setOrgId] = useState(
-    initialOrg ?? me.organizations[0]?.id ?? "",
-  );
+  const orgId = initialOrg ?? me.organizations[0]?.id ?? "";
+  const workspaceName = me.organizations.find((workspace) => workspace.id === orgId)?.name ?? "";
   const [data, setData] = useState<Definition>(
     initial
       ? {
@@ -342,11 +347,13 @@ export function Builder({
           show_powered_by: true,
           ...initial,
         }
-      : createTemplate("blank", me.organizations[0]?.name ?? "", me.email),
+      : createTemplate("blank", workspaceName, me.email),
   );
   const [operationKey] = useState(() => crypto.randomUUID());
   const [published, setPublished] = useState<string | null>(null);
   const [tab, setTab] = useState("bill");
+  const [previewDevice, setPreviewDevice] = useState<"desktop" | "mobile">("desktop");
+  const [showPreview, setShowPreview] = useState(false);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const mutation = useMutation({
     mutationFn: () =>
@@ -434,6 +441,7 @@ export function Builder({
     setValidationErrors(errors);
     if (errors.length) {
       setTab(billInvalid ? "bill" : "questions");
+      setShowPreview(false);
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
@@ -462,7 +470,7 @@ export function Builder({
   }
   if (published)
     return (
-      <main className="publish-success">
+      <section className="publish-success">
         <CheckCircle2 size={44} />
         <h1>Your payment page is ready</h1>
         <p>Share the link to collect responses and payments in one place.</p>
@@ -470,37 +478,39 @@ export function Builder({
         <button className="primary" onClick={() => navigate("/payment-pages")}>
           View payment pages
         </button>
-      </main>
+      </section>
     );
   return (
-    <div className="builder">
+    <div className={"builder" + (showPreview ? " show-preview" : "")}>
       <header className="builder-header">
-        <Link className="button-link" to="/payment-pages">
-          <ArrowLeft size={17} />
-          Back
-        </Link>
         <div>
-          <strong>
-            {pageId ? "Edit payment page" : "Create payment page"}
-          </strong>
-          <small>Bill, customer details, and checkout</small>
+          <h1>{pageId ? "Edit payment form" : "Create a payment form"}</h1>
+          <p>Build the bill, collect customer details, and publish a shareable link.</p>
         </div>
-        <span className="draft-label">
-          {pageId ? "Published · editing" : "Unpublished"}
-        </span>
-        <button
-          className="primary"
-          type="submit"
-          form="page-builder"
-          disabled={mutation.isPending}
-        >
-          {mutation.isPending
-            ? "Publishing…"
-            : pageId
-              ? "Update published form"
-              : "Publish & get link"}
-        </button>
+        <div className="builder-actions">
+          <span className="draft-label">{pageId ? "Editing published form" : "Draft"}</span>
+          <button type="button" className="builder-preview-toggle" aria-expanded={showPreview}
+            aria-controls="builder-preview" onClick={() => setShowPreview((visible) => !visible)}>
+            <Eye size={16} /> {showPreview ? "Back to editor" : "Preview"}
+          </button>
+          <button className="primary" type="submit" form="page-builder" disabled={mutation.isPending}>
+            {mutation.isPending ? "Publishing…" : pageId ? "Update published form" : "Publish & get link"}
+          </button>
+        </div>
       </header>
+      <nav className="builder-nav" aria-label="Form editor sections">
+        {[
+          { id: "bill", label: "Form & bill", icon: FileText },
+          { id: "questions", label: "Customer questions", icon: ListChecks },
+          { id: "appearance", label: "Appearance", icon: Palette },
+        ].map((section) => (
+          <button key={section.id} type="button" aria-pressed={tab === section.id}
+            className={tab === section.id ? "selected" : ""}
+            onClick={() => { setTab(section.id); setShowPreview(false); }}>
+            <section.icon size={16} />{section.label}
+          </button>
+        ))}
+      </nav>
       {(validationErrors.length > 0 || mutation.error) && (
         <div className="publish-errors" role="alert">
           <strong>Please complete the form before publishing</strong>
@@ -515,31 +525,6 @@ export function Builder({
         </div>
       )}
       <div className="builder-layout">
-        <aside className="builder-nav">
-          <span className="eyebrow">PAGE CONTENT</span>
-          <button
-            className={tab === "bill" ? "selected" : ""}
-            onClick={() => setTab("bill")}
-          >
-            <FileText size={18} />
-            Bill & business details
-          </button>
-          <button
-            className={tab === "questions" ? "selected" : ""}
-            onClick={() => setTab("questions")}
-          >
-            <ListChecks size={18} />
-            Customer questions
-          </button>
-          <div className="builder-tip">
-            <ShieldCheck size={20} />
-            <h3>One link. A complete payment flow.</h3>
-            <p>
-              Your customer sees the bill, fills in their details, and receives
-              a downloadable receipt after payment.
-            </p>
-          </div>
-        </aside>
         <form
           id="page-builder"
           noValidate
@@ -549,44 +534,75 @@ export function Builder({
             attemptPublish();
           }}
         >
-          <div className="editor-title">
-            <h1>
-              {tab === "bill"
-                ? "Build your payment request"
-                : "Ask for the details you need"}
-            </h1>
-            <p>
-              {tab === "bill"
-                ? "Make it clear what your customer is paying for."
-                : "Name and email are included on every payment page."}
-            </p>
-          </div>
-          <section className="editor-section" hidden={tab !== "bill"}>
+          <div hidden={tab !== "bill"}>
             {!pageId && (
               <div className="template-strip">
-                <span className="eyebrow">STARTER TEMPLATES</span>
+                <h2>Start with a template</h2>
                 <div className="template-buttons">
                   {[
-                    { id: "blank", label: "Blank form" },
-                    { id: "event", label: "Event & add-ons" },
-                    { id: "tuition", label: "Tuition (phone key)" },
-                    { id: "consult", label: "Consultation" },
+                    { id: "blank", label: "Blank form", icon: FileText },
+                    { id: "event", label: "Event", icon: CalendarDays },
+                    { id: "tuition", label: "Tuition", icon: GraduationCap },
+                    { id: "consult", label: "Consultation", icon: BriefcaseBusiness },
                   ].map((tpl) => (
                     <button
                       key={tpl.id}
                       type="button"
                       onClick={() => {
                         setValidationErrors([]);
-                        setData(createTemplate(tpl.id, data.business_name, data.support_email));
+                        setData({
+                          ...createTemplate(tpl.id, data.business_name, data.support_email),
+                          upi_id: data.upi_id,
+                        });
                       }}
                     >
+                      <span className="template-icon"><tpl.icon size={17} /></span>
                       {tpl.label}
                     </button>
                   ))}
                 </div>
               </div>
             )}
-            <h2>Who is this form for?</h2>
+            <section className="editor-section">
+            <h2>Page details</h2>
+            <label>
+              Payment page title
+              <input
+                placeholder="e.g. Website design package"
+                value={data.title}
+                onChange={(event) => set("title", event.target.value)}
+                maxLength={120}
+              />
+            </label>
+            <label>
+              Description
+              <textarea
+                placeholder="Explain what is included and what happens next."
+                value={data.description}
+                onChange={(event) => set("description", event.target.value)}
+                maxLength={2000}
+              />
+            </label>
+            <div className="two-fields">
+              <label>
+                Business name
+                <input
+                  value={data.business_name}
+                  onChange={(event) => set("business_name", event.target.value)}
+                />
+              </label>
+              <label>
+                Support email
+                <input
+                  type="email"
+                  value={data.support_email}
+                  onChange={(event) => set("support_email", event.target.value)}
+                />
+              </label>
+            </div>
+            </section>
+            <section className="editor-section">
+              <h2>Audience</h2>
             <div className="audience-options">
               <label>
                 <input
@@ -666,7 +682,7 @@ export function Builder({
               Collect a phone number
             </label>
             <label>
-              Primary tracking key
+              Match customers by
               <select
                 value={data.tracking_field ?? "email"}
                 onChange={(event) => {
@@ -680,7 +696,7 @@ export function Builder({
               >
                 <option value="email">Email address</option>
                 <option value="phone" disabled={!data.collect_phone}>
-                  Phone number (primary key)
+                  Phone number
                 </option>
               </select>
             </label>
@@ -691,75 +707,32 @@ export function Builder({
                   checked={data.require_email !== false}
                   onChange={(event) => set("require_email", event.target.checked)}
                 />
-                Require email address (uncheck for phone-only checkout)
+                Require email address
               </label>
             )}
-            <p className="muted">Group repeat payments by this primary key. Every payment keeps its own reference and customer link. Phone numbers are normalized (e.g. +91) and are not OTP verified.</p>
-            <h2>Page details</h2>
+            <p className="muted">Choose how repeat customers are grouped in your payment records.</p>
+            </section>
+            <section className="editor-section">
+              <h2>Payment setup</h2>
             <label>
-              Workspace
-              <select
-                value={orgId}
-                disabled={!!pageId}
-                onChange={(event) => {
-                  setOrgId(event.target.value);
-                  set(
-                    "business_name",
-                    me.organizations.find(
-                      (org) => org.id === event.target.value,
-                    )?.name ?? "",
-                  );
-                }}
-              >
-                {me.organizations
-                  .filter((org) =>
-                    ["owner", "administrator", "finance_manager"].includes(
-                      org.role,
-                    ),
-                  )
-                  .map((org) => (
-                    <option key={org.id} value={org.id}>
-                      {org.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label>
-              Payment page title
+              Your UPI ID (optional)
               <input
-                placeholder="e.g. Website design package"
-                value={data.title}
-                onChange={(event) => set("title", event.target.value)}
+                value={data.upi_id ?? ""}
+                placeholder="yourbusiness@bank"
+                autoCapitalize="none"
+                autoComplete="off"
+                spellCheck={false}
                 maxLength={120}
+                onChange={(event) => set("upi_id", event.target.value.trim())}
               />
             </label>
-            <label>
-              Description
-              <textarea
-                placeholder="Explain what is included and what happens next."
-                value={data.description}
-                onChange={(event) => set("description", event.target.value)}
-                maxLength={2000}
-              />
-            </label>
-            <div className="two-fields">
-              <label>
-                Business name
-                <input
-                  value={data.business_name}
-                  onChange={(event) => set("business_name", event.target.value)}
-                />
-              </label>
-              <label>
-                Support email
-                <input
-                  type="email"
-                  value={data.support_email}
-                  onChange={(event) => set("support_email", event.target.value)}
-                />
-              </label>
-            </div>
-          </section>
+            <p className="muted">
+              Enter a UPI ID you can check in your bank or UPI app. FinLedger creates
+              a QR for each bill. Review the reference and screenshot in Payments.
+              Leave this blank to use your workspace checkout.
+            </p>
+            </section>
+          </div>
           <section className="editor-section" hidden={tab !== "bill"}>
             <div className="section-title">
               <h2>Itemized bill</h2>
@@ -932,8 +905,8 @@ export function Builder({
               />
             </label>
           </section>
-          <section className="editor-section" hidden={tab !== "bill"}>
-            <h2>Appearance & checkout</h2>
+          <section className="editor-section" hidden={tab !== "appearance"}>
+            <h2>Checkout appearance</h2>
             <div className="accent-picker">
               <span>Brand accent color</span>
               <div className="accent-swatches">
@@ -1230,11 +1203,15 @@ export function Builder({
             </button>
           </section>
         </form>
-        <aside className="builder-preview">
-          <div className="preview-label">
-            <Eye size={16} />
-            Customer preview
+        <aside className={"builder-preview preview-" + previewDevice} id="builder-preview" aria-label="Customer preview">
+          <div className="preview-toolbar">
+            <div className="preview-label"><Eye size={16} /> Customer preview</div>
+            <div className="preview-devices" role="group" aria-label="Preview viewport">
+              <button type="button" aria-label="Desktop preview" aria-pressed={previewDevice === "desktop"} onClick={() => setPreviewDevice("desktop")}><Monitor size={16} /></button>
+              <button type="button" aria-label="Mobile preview" aria-pressed={previewDevice === "mobile"} onClick={() => setPreviewDevice("mobile")}><Smartphone size={16} /></button>
+            </div>
           </div>
+          <div className="preview-stage">
           <div
             className="preview-paper"
             style={{ "--brand-accent": data.accent_color || "#176b57" } as CSSProperties}
@@ -1263,7 +1240,8 @@ export function Builder({
               </div>
             ))}
             <div className="preview-pay">{data.cta_label || "Continue to payment"}</div>
-            <p className="preview-note">PDF receipt after payment</p>
+            <p className="preview-note">PDF receipt after confirmation</p>
+          </div>
           </div>
         </aside>
       </div>
@@ -1407,6 +1385,8 @@ export function PageLibrary({ base }: { base: string }) {
         items: {
           id: string;
           payment_id?: string;
+          evidence: string;
+          provider_reference?: string;
           name: string;
           email: string;
           phone: string;
@@ -1447,12 +1427,7 @@ export function PageLibrary({ base }: { base: string }) {
     <div className="page-library">
       <div className="library-intro">
         <div>
-          <span className="eyebrow">COLLECT WITH A LINK</span>
-          <h2>Your bill. Your form. One payment page.</h2>
-          <p>
-            Create a branded request, collect the details you need, and track
-            every response.
-          </p>
+          <h2>Published forms</h2>
         </div>
         <Link className="primary button-link" to="/payments/new">
           <Plus size={17} />
@@ -1661,6 +1636,8 @@ export function PageLibrary({ base }: { base: string }) {
                             <span className={"status " + row.state}>
                               {row.state === "captured" ? "Paid" : row.state}
                             </span>
+                            {row.evidence === "upi_direct" ? <small>Direct UPI</small> : row.evidence === "razorpay_live" ? <small>Razorpay</small> : <small>Test payment</small>}
+                            {row.provider_reference && <small className="provider-reference">{row.provider_reference}</small>}
                           </td>
                           <td className="numeric">{money(row.amount)}</td>
                         </tr>
@@ -1687,6 +1664,9 @@ export function PublicCheckout({ token }: { token: string }) {
     queryFn: () => api<PublicPage>("/public/pages/" + token),
   });
   const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
+  const [bankReference, setBankReference] = useState<string | null>(null);
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [editProof, setEditProof] = useState(false);
   const [itemQuantities, setItemQuantities] = useState<Record<string, number>>({});
   const [session, setSession] = useState<string | null>(() =>
     sessionStorage.getItem("payment-session-" + token),
@@ -1698,6 +1678,10 @@ export function PublicCheckout({ token }: { token: string }) {
         state: string;
         amount: number;
         reference: string;
+        provider_reference?: string;
+        upi_uri?: string;
+        upi_claim?: string;
+        upi_proof_received?: boolean;
         definition: PublicPage;
       }>("/public/sessions/" + session),
     enabled: !!session,
@@ -1721,6 +1705,42 @@ export function PublicCheckout({ token }: { token: string }) {
       void status.refetch();
     },
   });
+  const reportUpi = useMutation({
+    mutationFn: async (file: File) => {
+      if (file.size > 3 * 1024 * 1024) throw new Error("Choose an image under 3 MB.");
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error("Could not read the screenshot."));
+        reader.readAsDataURL(file);
+      });
+      return api("/public/sessions/" + session + "/upi-proof", {
+        reference: bankReference ?? status.data?.upi_claim,
+        screenshot: dataUrl.slice(dataUrl.indexOf(",") + 1),
+      });
+    },
+    onSuccess: async () => {
+      await status.refetch();
+      setBankReference(null);
+      setProofFile(null);
+      setEditProof(false);
+    },
+  });
+  function startAnotherResponse() {
+    sessionStorage.removeItem("payment-session-" + token);
+    setSession(null);
+    setOperationKey(crypto.randomUUID());
+    submission.reset();
+    pay.reset();
+    hosted.reset();
+    reportUpi.reset();
+    setBankReference(null);
+    setProofFile(null);
+    setEditProof(false);
+  }
+  const hosted = useMutation({
+    mutationFn: () => api<{ url: string }>("/public/sessions/" + session + "/hosted-checkout", {}),
+  });
   if (page.isPending || (session && status.isPending))
     return <main className="loading">Loading payment details…</main>;
   if (!page.data)
@@ -1730,6 +1750,9 @@ export function PublicCheckout({ token }: { token: string }) {
       </main>
     );
   const data = status.data?.definition ?? page.data;
+  const isHosted = data.mode === "razorpay_test" || data.mode === "razorpay_live";
+  const isDirect = data.mode === "upi_direct";
+  const isLive = data.mode === "razorpay_live" || isDirect;
   const hasCustomizableItems = !session && data.items.some((entry) => entry.optional || entry.payer_adjustable_quantity);
   const resolvedQuantities = hasCustomizableItems
     ? Object.fromEntries(
@@ -1819,7 +1842,7 @@ export function PublicCheckout({ token }: { token: string }) {
           {status.data?.state === "captured" ? (
             <div className="payment-complete">
               <CheckCircle2 size={48} />
-              <h2>{data.success_heading || "Test payment complete"}</h2>
+              <h2>{(isLive && data.success_heading === "Test payment complete" ? "Payment confirmed" : data.success_heading) || (isLive ? "Payment confirmed" : "Test payment complete")}</h2>
               <p>{data.success_message || "Your response and payment record have been saved."}</p>
               <strong className="paid-amount">
                 {money(status.data.amount)}
@@ -1831,23 +1854,81 @@ export function PublicCheckout({ token }: { token: string }) {
                 <Download size={18} />
                 Download PDF receipt
               </a>
-              <small>Reference {status.data.reference}</small>
+              <div className="payment-proof">
+                <span>Payment reference</span>
+                <strong>{status.data.provider_reference || status.data.reference}</strong>
+              </div>
               {data.audience !== "customer" && (
                 <button
-                  onClick={() => {
-                    sessionStorage.removeItem("payment-session-" + token);
-                    setSession(null);
-                    setOperationKey(crypto.randomUUID());
-                    submission.reset();
-                    pay.reset();
-                  }}
+                  onClick={startAnotherResponse}
                 >
                   Submit another response
                 </button>
               )}
               <p className="muted">
-                Test transaction · No funds were transferred.
+                {isDirect ? "Bank receipt confirmed by the merchant." : isLive ? "Payment verified by Razorpay." : "Test transaction · No funds were transferred."}
               </p>
+            </div>
+          ) : session && isDirect ? (
+            <div className="hosted-checkout">
+              <span className="checkout-step">UPI PAYMENT</span>
+              <h2>{status.data?.upi_proof_received ? "Payment proof received" : "Scan to pay"}</h2>
+              <p>{status.data?.upi_proof_received
+                ? "Your reference and screenshot are available to the merchant for review."
+                : "Scan the QR or open a UPI app. After paying, send the reference and screenshot."}</p>
+              <div className="payment-proof">
+                <span>Bill amount</span>
+                <strong>{money(status.data?.amount ?? liveBill.total)}</strong>
+                <span>{data.upi_id}</span>
+              </div>
+              {!status.data?.upi_claim && status.data?.upi_uri && <>
+                <img className="upi-qr" width="220" height="220" alt="Scan this QR with your UPI app" src={"/api/v1/public/sessions/" + session + "/upi-qr.svg"} />
+                <a className="primary button-link wide" href={status.data.upi_uri}>Open UPI app</a>
+              </>}
+              <ErrorNotice error={status.error || reportUpi.error} />
+              {status.data?.upi_proof_received && !editProof ? (
+                <>
+                  <p>Reference submitted: <strong>{status.data.upi_claim}</strong></p>
+                  <button type="button" onClick={() => setEditProof(true)}>Replace proof</button>
+                  {data.audience !== "customer" && <button type="button" onClick={startAnotherResponse}>Submit another response</button>}
+                </>
+              ) : status.data && (
+                <form onSubmit={(event) => {
+                  event.preventDefault();
+                  if (proofFile) reportUpi.mutate(proofFile);
+                }}>
+                  <label>
+                    UPI reference after payment
+                    <input value={bankReference ?? status.data.upi_claim ?? ""}
+                      onChange={(event) => setBankReference(event.target.value)} inputMode="numeric"
+                      pattern="[0-9]{12}" maxLength={12} placeholder="12-digit UTR or RRN" required />
+                  </label>
+                  <label>
+                    Payment screenshot
+                    <input type="file" accept="image/png,image/jpeg,image/webp" required
+                      onChange={(event) => setProofFile(event.target.files?.[0] ?? null)} />
+                  </label>
+                  <p className="muted proof-hint">PNG, JPG, or WebP up to 3 MB. Crop out unrelated account details.</p>
+                  <button className="primary wide" disabled={reportUpi.isPending}>
+                    {reportUpi.isPending ? "Uploading proof…" : "Submit payment proof"}
+                  </button>
+                </form>
+              )}
+            </div>
+          ) : session && isHosted ? (
+            <div className="hosted-checkout">
+              <span className="checkout-step">{isLive ? "SECURE CHECKOUT" : "RAZORPAY TEST CHECKOUT"}</span>
+              <h2>{hosted.data ? "Awaiting payment confirmation" : "Review and pay"}</h2>
+              <p>{hosted.data ? "Finish checkout in Razorpay, then return here. Your receipt will appear once Razorpay confirms payment." : "Razorpay handles your payment securely. Your receipt will be available here after confirmation."}</p>
+              <div className="payment-proof">
+                <span>Amount due</span>
+                <strong>{money(status.data?.amount ?? liveBill.total)}</strong>
+              </div>
+              <ErrorNotice error={status.error || hosted.error} />
+              {hosted.data ? <>
+                <a className="primary button-link wide" href={hosted.data.url} target="_blank" rel="noopener noreferrer">Open Razorpay checkout <ExternalLink size={16} /></a>
+                <button className="wide" onClick={() => void status.refetch()} disabled={status.isFetching}>Check payment status</button>
+              </> : <button className="primary wide" onClick={() => hosted.mutate()} disabled={hosted.isPending || !status.data}>{hosted.isPending ? "Preparing checkout…" : "Continue to Razorpay"}</button>}
             </div>
           ) : session ? (
             <>
@@ -2021,7 +2102,7 @@ export function PublicCheckout({ token }: { token: string }) {
                     : `${data.cta_label || "Continue to payment"} · ${money(liveBill.total)}`}
                 </button>
                 <p className="checkout-foot">
-                  Test checkout · PDF receipt available after completion
+                  {isDirect ? "Pay with UPI · Submit payment proof" : isLive ? "Secure checkout by Razorpay · PDF receipt after confirmation" : "Test checkout · PDF receipt after confirmation"}
                 </p>
               </form>
             </>

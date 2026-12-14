@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { toPaise } from "./api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, toPaise } from "./api";
 describe("currency input", () => {
   it("preserves every paise without binary fractional arithmetic", () => {
     expect(toPaise("123.45")).toBe(12345);
@@ -13,4 +13,35 @@ describe("currency input", () => {
       expect(() => toPaise(value)).toThrow();
     },
   );
+});
+
+describe("api cold-start wakeup retry", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("retries transient 503 responses on GET requests during wakeup", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("Sleeping", { status: 503 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status: "ok" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await api<{ status: string }>("/health/live", undefined, undefined, [1, 1]);
+    expect(result.status).toBe("ok");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not automatically retry POST mutations on 503", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ detail: "Waking" }), { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api("/auth/login", { email: "a@b.com", password: "x" })).rejects.toThrow("Waking");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

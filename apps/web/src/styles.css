@@ -1009,3 +1009,14 @@ dd {
 [data-theme="dark"] .nav-group a.active {
   color: var(--green);
 }
+
+.finance-source {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.finance-source select {
+  width: auto;
+}

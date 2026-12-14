@@ -4,6 +4,7 @@ import {
   BrowserRouter,
   NavLink,
   useLocation,
+  useNavigate,
   Navigate,
 } from "react-router-dom";
 import {
@@ -66,6 +67,7 @@ import {
   PageLibrary,
   PublicCheckout,
 } from "./collections";
+import "./workspace-design.css";
 
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 10000 } },
@@ -79,7 +81,7 @@ const navigation = [
     ],
   },
   {
-    group: "FINANCIAL OPERATIONS",
+    group: "COLLECTIONS",
     items: [
       { path: "payments", label: "Payments", icon: ArrowRightLeft },
       { path: "payment-pages", label: "Payment pages", icon: FileText },
@@ -100,7 +102,7 @@ function Brand() {
       <span className="brand-mark">
         <Landmark size={22} />
       </span>
-      finledger<span className="brand-dot">.</span>
+      FinLedger
     </div>
   );
 }
@@ -125,26 +127,19 @@ function Auth({ onDone }: { onDone: () => void }) {
     <main className="auth-page">
       <section className="auth-story">
         <Brand />
-        <div>
-          <span className="eyebrow">YOUR FINANCES, CONNECTED</span>
-          <h1>
-            A clearer view.
-            <br />A better way
-            <br />
-            to do business.
-          </h1>
-          <p>
-            Collect payments, maintain financial records and reconcile your
-            business finances in one workspace.
-          </p>
+        <div className="auth-intro">
+          <h1>A workspace for getting paid.</h1>
+          <p>Create a payment form, share it with your customers, and track each payment through confirmation.</p>
+          <div className="auth-features">
+            <div><FileText size={21} /><span>Shareable payment forms</span></div>
+            <div><ArrowRightLeft size={21} /><span>UPI and hosted checkout</span></div>
+            <div><BookOpen size={21} /><span>Payment history and receipts</span></div>
+          </div>
         </div>
-        <span className="auth-note">
-          <ShieldCheck size={18} /> Financial operations with a complete audit
-          trail
-        </span>
       </section>
       <section className="auth-form">
         <div>
+          <div className="auth-mobile-brand"><Brand /></div>
           <h2>{register ? "Start your workspace" : "Welcome back"}</h2>
           <p className="muted">
             {register
@@ -221,9 +216,7 @@ function Auth({ onDone }: { onDone: () => void }) {
               ? "Already have an account? Sign in"
               : "New to FinLedger? Create an account"}
           </button>
-          <p className="auth-foot">
-            All payment activity in this release is sandbox activity.
-          </p>
+
         </div>
       </section>
     </main>
@@ -394,6 +387,7 @@ function RecordForm({
   );
 }
 function Status({ state }: { state?: string }) {
+  if (state === "proof") return <span className="status pending">Proof received</span>;
   return (
     <span className={"status " + state}>
       {state === "captured" ? (
@@ -469,7 +463,7 @@ function FinancialTable({
                       <span>
                         <strong>{row.description}</strong>
                         <small>
-                          {row.id.slice(0, 8).toUpperCase()} · Sandbox
+                          {row.id.slice(0, 8).toUpperCase()} · {row.evidence === "upi_direct" ? "Direct UPI" : row.evidence === "razorpay_live" ? "Razorpay" : "Test payment"}
                         </small>
                       </span>
                     </button>
@@ -478,7 +472,7 @@ function FinancialTable({
                     {row.method?.replace("_", " ")}
                   </td>
                   <td>
-                    <Status state={row.state} />
+                    <Status state={row.upi_proof_received && row.state === "pending" ? "proof" : row.state} />
                   </td>
                   <td>
                     {new Date(row.created_at).toLocaleDateString("en-IN", {
@@ -550,13 +544,16 @@ function Dashboard({
   days: number;
   select: (row: RecordRow) => void;
 }) {
+  const [source, setSource] = useState("live");
   const summary = useQuery({
-    queryKey: [base, "overview", days],
-    queryFn: () => api<Overview>(base + "/overview?days=" + days),
+    queryKey: [base, "overview", days, source],
+    staleTime: 0,
+    queryFn: () => api<Overview>(base + "/overview?days=" + days + "&source=" + source),
   });
   const recent = useQuery({
-    queryKey: [base, "recent"],
-    queryFn: () => api<Collection>(base + "/payments?size=5"),
+    queryKey: [base, "recent", source],
+    staleTime: 0,
+    queryFn: () => api<Collection>(base + "/payments?size=5&source=" + source),
   });
   if (summary.isPending)
     return (
@@ -568,12 +565,19 @@ function Dashboard({
   const data = summary.data!;
   return (
     <>
+      <label className="finance-source">
+        Payment data
+        <select value={source} onChange={(event) => setSource(event.target.value)}>
+          <option value="live">Live payments</option>
+          <option value="test">Test payments</option>
+        </select>
+      </label>
       <div className="metrics">
         {[
           {
             label: "Gross collections",
             value: money(data.captured),
-            note: "Captured sandbox payments",
+            note: "Confirmed payments",
             icon: ArrowDownLeft,
           },
           {
@@ -694,7 +698,7 @@ function Dashboard({
             </div>
           ) : (
             <div className="empty">
-              Complete a sandbox payment to see collections over time.
+              Confirmed payments will appear here.
             </div>
           )}
           <details className="chart-data">
@@ -782,7 +786,7 @@ function Dashboard({
         )}
       </section>
       <div className="bottom-note">
-        <ShieldCheck size={14} /> Sandbox data · Amounts shown in INR{" "}
+        <ShieldCheck size={14} /> Amounts shown in INR{" "}
         <span>Every collection has a traceable financial record.</span>
       </div>
     </>
@@ -867,7 +871,15 @@ function Records({
 }
 function Workspace({ me }: { me: Me }) {
   const queryClient = useQueryClient();
-  const [orgId, setOrgId] = useState(me.organizations[0]?.id ?? "");
+  const navigate = useNavigate();
+  const location = useLocation();
+  const requestedOrg = new URLSearchParams(location.search).get("workspace");
+  const [selectedOrg, setOrgId] = useState(me.organizations[0]?.id ?? "");
+  const isEditing = location.pathname.startsWith("/payments/edit/");
+  const isBuilder = location.pathname === "/payments/new" || isEditing;
+  const orgId = isEditing && me.organizations.some((item) => item.id === requestedOrg)
+    ? requestedOrg!
+    : selectedOrg;
   const [days, setDays] = useState(30);
   const [form, setForm] = useState<string | null>(null);
   const [selected, setSelected] = useState<RecordRow | null>(null);
@@ -887,7 +899,7 @@ function Workspace({ me }: { me: Me }) {
     localStorage.setItem("finledger-theme", theme);
     return () => media.removeEventListener("change", apply);
   }, [theme]);
-  const path = useLocation().pathname.slice(1) || "overview";
+  const path = location.pathname.slice(1) || "overview";
   const current = navigation
     .flatMap((group) => group.items)
     .find((item) => item.path === path);
@@ -916,15 +928,17 @@ function Workspace({ me }: { me: Me }) {
       window.location.assign("/");
     },
   });
-  if (!current) return <Navigate to="/overview" replace />;
+  if (!current && !isBuilder) return <Navigate to="/overview" replace />;
   return (
     <div className="shell">
+      {mobileMenu && <button className="nav-scrim" aria-label="Close navigation" onClick={() => setMobileMenu(false)} />}
       <aside className={mobileMenu ? "sidebar mobile-open" : "sidebar"}>
         <Brand />
         <div className="org-switch">
-          <span className="workspace-icon">A</span>
+          <span className="workspace-icon">{(org?.name || "W").slice(0, 1).toUpperCase()}</span>
           <select
             aria-label="Organization"
+            disabled={isEditing}
             value={orgId}
             onChange={(event) => {
               setOrgId(event.target.value);
@@ -939,7 +953,10 @@ function Workspace({ me }: { me: Me }) {
           </select>
           <ChevronDown size={14} />
         </div>
-        <nav>
+        <nav aria-label="Workspace navigation">
+          {writable && <NavLink to="/payments/new" className="rail-create" onClick={() => setMobileMenu(false)}>
+            <Plus size={18} /> Create form
+          </NavLink>}
           {navigation.map((group) => (
             <div className="nav-group" key={group.group}>
               <span className="nav-heading">{group.group}</span>
@@ -947,6 +964,7 @@ function Workspace({ me }: { me: Me }) {
                 <NavLink
                   key={item.path}
                   to={"/" + item.path}
+                  end
                   onClick={() => setMobileMenu(false)}
                 >
                   <item.icon size={18} />
@@ -996,27 +1014,28 @@ function Workspace({ me }: { me: Me }) {
             <button
               className="icon-button mobile-toggle"
               aria-label="Toggle navigation"
+              aria-expanded={mobileMenu}
               onClick={() => setMobileMenu(!mobileMenu)}
             >
               <Menu size={20} />
             </button>
-            <span>Workspace</span>
-            <span>/</span>
-            <strong>{current.label}</strong>
+            <span className="topbar-workspace">{org?.name || "Workspace"}</span>
+            <span aria-hidden="true">/</span>
+            <strong>{isBuilder ? (isEditing ? "Edit form" : "Create form") : current?.label}</strong>
           </div>
           <div className="topbar-right">
-            <span className="sandbox">TEST MODE</span>
-            <span className="avatar small-avatar">
-              {me.name.slice(0, 2).toUpperCase()}
-            </span>
+            {isBuilder && !mobileMenu && <NavLink to="/overview" className="topbar-overview"><LayoutDashboard size={16} /> Overview</NavLink>}
+            <span className="currency-label">INR</span>
           </div>
         </header>
-        <main className="content">
+        <main className={isBuilder ? "content workspace-editor" : "content"}>
+          {isBuilder ? (isEditing ? <EditBuilder me={me} pageId={path.slice(14)} /> : (
+            <Builder key={orgId} me={me} initialOrg={orgId} />
+          )) : <>
           <div className="page-heading">
             <div>
-              <span className="eyebrow">YOUR FINANCIAL WORKSPACE</span>
               <h1>
-                {path === "overview" ? "Business overview" : current.label}
+                {path === "overview" ? "Business overview" : current?.label}
               </h1>
               <p>
                 {path === "overview"
@@ -1025,9 +1044,10 @@ function Workspace({ me }: { me: Me }) {
                     ? "Balanced, immutable postings for every captured payment."
                     : path === "activity"
                       ? "A traceable history of changes in this workspace."
-                      : "Manage your " +
-                        current.label.toLowerCase() +
-                        " in one place."}
+                      : path === "payment-pages" ? "Publish forms, share links, and review responses."
+                      : path === "payments" ? "Review transactions and customer payment proof."
+                      : path === "customers" ? "Manage the people and businesses you collect from."
+                      : "Manage items and prices for your business."}
               </p>
             </div>
             <div className="heading-actions">
@@ -1057,7 +1077,7 @@ function Workspace({ me }: { me: Me }) {
                     className="primary"
                     onClick={() =>
                       path === "overview" || path === "payments"
-                        ? window.location.assign("/payments/new")
+                        ? navigate("/payments/new")
                         : setForm(path)
                     }
                   >
@@ -1093,6 +1113,7 @@ function Workspace({ me }: { me: Me }) {
               }}
             />
           )}
+          </>}
         </main>
       </div>
       <Modal
@@ -1117,14 +1138,14 @@ function Workspace({ me }: { me: Me }) {
       </Modal>
       <Modal
         open={!!selected}
-        close={() => setSelected(null)}
+        close={() => { setSelected(null); resolve.reset(); }}
         title="Payment details"
       >
         {selected && (
           <>
             <div className="detail-amount">
               {money(selected.amount ?? 0)}
-              <Status state={selected.state} />
+              <Status state={selected.upi_proof_received && selected.state === "pending" ? "proof" : selected.state} />
             </div>
             <dl>
               <dt>Description</dt>
@@ -1132,14 +1153,31 @@ function Workspace({ me }: { me: Me }) {
               <dt>Payment ID</dt>
               <dd className="mono">{selected.id}</dd>
               <dt>Evidence</dt>
-              <dd>Sandbox simulation</dd>
+              <dd>{selected.evidence === "upi_direct" ? "Direct UPI" : selected.evidence === "razorpay_live" ? "Razorpay" : selected.evidence === "razorpay_test" ? "Razorpay test" : "Sandbox simulation"}</dd>
+              {(selected.upi_claim || selected.provider_payment_id) && <>
+                <dt>Payment reference</dt>
+                <dd className="mono">{selected.upi_bank_reference || selected.upi_claim || selected.provider_payment_id}</dd>
+              </>}
               <dt>Method</dt>
               <dd>{selected.method}</dd>
               <dt>Recorded</dt>
               <dd>{new Date(selected.created_at).toLocaleString()}</dd>
             </dl>
             <ErrorMessage error={resolve.error} />
-            {selected.state === "pending" && writable && (
+            {selected.evidence === "upi_direct" && (
+              selected.upi_proof_received ? (
+                <figure className="upi-evidence">
+                  <figcaption>Customer payment screenshot</figcaption>
+                  <a href={"/api/v1" + base + "/payments/" + selected.id + "/upi-proof"}
+                    target="_blank" rel="noopener noreferrer">
+                    <img src={"/api/v1" + base + "/payments/" + selected.id + "/upi-proof"}
+                      alt="Customer-submitted UPI screenshot" />
+                    <span>Open full-size screenshot</span>
+                  </a>
+                </figure>
+              ) : <p className="notice">{selected.upi_claim ? "Reference received. No screenshot attached." : "No proof submitted yet."}</p>
+            )}
+            {selected.state === "pending" && writable && selected.evidence === "sandbox" && (
               <>
                 <p className="notice">
                   Choose a sandbox outcome. Capture posts a balanced journal
@@ -1168,11 +1206,11 @@ function Workspace({ me }: { me: Me }) {
       <Modal
         open={help}
         close={() => setHelp(false)}
-        title="Using your sandbox workspace"
+        title="Using FinLedger"
       >
         <p>
-          Create customers, add catalog items, and create sandbox payments. Open
-          a pending payment to simulate capture or failure.
+          Create a form to collect payments, then use Overview to follow collections.
+          Open Payments to review a transaction or review a customer’s direct UPI payment proof.
         </p>
         <p>
           Captured payments create immutable journal entries. Collections are
@@ -1209,9 +1247,7 @@ function AuthenticatedApp() {
         }}
       />
     );
-  if (route.startsWith("/payments/edit/"))
-    return <EditBuilder me={me.data} pageId={route.slice(15)} />;
-  if (route === "/payments/new") return <Builder me={me.data} />;
+  if (route === "/") return <Navigate to="/payments/new" replace />;
   return <Workspace me={me.data} />;
 }
 function App() {
