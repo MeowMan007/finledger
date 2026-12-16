@@ -1,69 +1,14 @@
-export type Workspace = {
-  id: string;
-  name: string;
-  mode: string;
-  role: string;
-};
-export type Me = {
-  name: string;
-  email: string;
-  csrf: string;
-  organizations: Workspace[];
-};
-export type RecordRow = {
-  id: string;
-  name?: string;
-  email?: string;
-  phone?: string;
-  amount?: number;
-  description?: string;
-  state?: string;
-  method?: string;
-  evidence?: string;
-  upi_claim?: string;
-  upi_proof_received?: boolean;
-  upi_bank_reference?: string;
-  provider_payment_id?: string;
-  created_at: string;
-  debit_account?: string;
-  credit_account?: string;
-  source_id?: string;
-  action?: string;
-  resource_id?: string;
-};
-export type Collection = {
-  items: RecordRow[];
-  total: number;
-  page: number;
-  size: number;
-};
-export type Overview = {
-  currency: string;
-  captured: number;
-  pending: number;
-  failed: number;
-  count: number;
-  captured_count: number;
-  daily: { date: string; amount: number }[];
-  methods: { method: string; amount: number }[];
-};
 let csrf = "";
-export function setCsrf(value: string) {
+export function setCsrf(value) {
   csrf = value;
 }
 const WAKEUP_DELAYS_MS = [1500, 3000, 5000];
 const TRANSIENT_STATUSES = new Set([502, 503, 504]);
-
-export async function api<T>(
-  path: string,
-  body?: unknown,
-  key?: string,
-  retryDelays: number[] = WAKEUP_DELAYS_MS,
-): Promise<T> {
+export async function api(path, body, key, retryDelays = WAKEUP_DELAYS_MS) {
   const method = body === undefined ? "GET" : "POST";
   const maxAttempts = method === "GET" ? retryDelays.length + 1 : 1;
-  let response: Response | undefined;
-  let lastError: unknown;
+  let response;
+  let lastError;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       response = await fetch("/api/v1" + path, {
@@ -76,7 +21,10 @@ export async function api<T>(
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      if (!TRANSIENT_STATUSES.has(response.status) || attempt === maxAttempts - 1) {
+      if (
+        !TRANSIENT_STATUSES.has(response.status) ||
+        attempt === maxAttempts - 1
+      ) {
         break;
       }
     } catch (error) {
@@ -86,7 +34,9 @@ export async function api<T>(
     await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
   }
   if (!response) {
-    throw lastError instanceof Error ? lastError : new Error("Unable to reach server");
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("Unable to reach server");
   }
   if (!response.ok) {
     const result = await response
@@ -98,23 +48,23 @@ export async function api<T>(
         : Array.isArray(result.detail)
           ? result.detail
               .map(
-                (issue: { loc?: (string | number)[]; msg?: string }) =>
+                (issue) =>
                   `${(issue.loc ?? []).filter((part) => part !== "body").join(" › ")} — ${issue.msg ?? "Invalid value"}`,
               )
               .join("\n")
           : "Please check your entries and try again",
     );
   }
-  return response.json() as Promise<T>;
+  return response.json();
 }
-export function money(paise: number) {
+export function money(paise) {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
   }).format(paise / 100);
 }
-export function toPaise(value: string): number {
+export function toPaise(value) {
   if (!/^\d{1,9}(\.\d{1,2})?$/.test(value))
     throw new Error("Enter a positive amount with up to two decimal places");
   const [whole, fraction = ""] = value.split(".");

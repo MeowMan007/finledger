@@ -1,6 +1,5 @@
 import { test, expect } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
-
 test("merchant publishes a bill and payer completes checkout with a PDF receipt", async ({
   page,
   browser,
@@ -24,24 +23,51 @@ test("merchant publishes a bill and payer completes checkout with a PDF receipt"
   await page
     .getByRole("button", { name: "Create workspace", exact: true })
     .click();
-  await expect(page).toHaveURL(/payments\/new/);
-  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Northstar Design Studio" }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  const destinations = page.getByRole("navigation", {
+    name: "Choose a workspace destination",
+  });
+  await expect(
+    destinations.getByRole("link", { name: "Payment forms", exact: true }),
+  ).toBeVisible();
+  await destinations
+    .getByRole("link", { name: "Overview", exact: true })
+    .click();
   await expect(
     page.getByRole("heading", { name: "Business overview" }),
   ).toBeVisible();
   await expect(
     page.getByText("Sandbox environment", { exact: true }),
   ).toHaveCount(0);
-  await page
-    .getByRole("button", { name: "Create payment", exact: true })
-    .click();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Workspace navigation" })
+      .getByRole("link", { name: "Create form", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "FinLedger home" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.screenshot({ path: "test-results/workspace-home.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const createForm = page
+    .getByRole("main")
+    .getByRole("link", { name: "Create form", exact: true });
+  await expect(createForm).toBeInViewport();
+  await createForm.click();
   await expect(page).toHaveURL(/payments\/new/);
-  await expect(page.getByRole("navigation", { name: "Workspace navigation" })).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await expect(
+    page.getByRole("navigation", { name: "Workspace navigation" }),
+  ).toBeVisible();
   await page.screenshot({ path: "test-results/workspace-builder.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Preview", exact: true }).click();
   await page.getByRole("button", { name: "Mobile preview" }).click();
-  await expect(page.getByRole("button", { name: "Mobile preview" })).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByRole("button", { name: "Mobile preview" }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: "test-results/workspace-mobile-preview.png" });
   await page.getByRole("button", { name: "Back to editor" }).click();
   await page.setViewportSize({ width: 838, height: 678 });
@@ -187,9 +213,10 @@ test("merchant publishes a bill and payer completes checkout with a PDF receipt"
   await expect(addressed.getByLabel("Booking reference")).toHaveValue(
     "BOOK-42",
   );
-  await expect(
-    addressed.getByLabel("Booking reference"),
-  ).toHaveAttribute("readonly", "");
+  await expect(addressed.getByLabel("Booking reference")).toHaveAttribute(
+    "readonly",
+    "",
+  );
   await addressed.getByLabel("Phone number").fill("9876543212");
   await addressed.getByRole("button", { name: "Continue to payment" }).click();
   await addressed
@@ -202,7 +229,6 @@ test("merchant publishes a bill and payer completes checkout with a PDF receipt"
     addressed.getByRole("button", { name: "Submit another response" }),
   ).toHaveCount(0);
   await addressed.close();
-
   await page.getByRole("button", { name: "View payment pages" }).click();
   await page.getByRole("link", { name: "Create payment page" }).click();
   await page.getByLabel("Payment page title").fill("Direct UPI workshop");
@@ -219,25 +245,47 @@ test("merchant publishes a bill and payer completes checkout with a PDF receipt"
   if (await directEmail.count()) await directEmail.fill("upi@example.com");
   await direct.getByLabel("Phone number").fill("9876543213");
   await direct.getByRole("button", { name: /Continue to payment/ }).click();
-  await expect(direct.getByRole("img", { name: "Scan this QR with your UPI app" })).toBeVisible();
-  await expect(direct.getByRole("link", { name: "Open UPI app" })).toHaveAttribute("href", /upi:\/\/pay\?.*am=125\.50/);
+  await expect(
+    direct.getByRole("img", { name: "Scan this QR with your UPI app" }),
+  ).toBeVisible();
+  await expect(
+    direct.getByRole("link", { name: "Open UPI app" }),
+  ).toHaveAttribute("href", /upi:\/\/pay\?.*am=125\.50/);
   await direct.getByLabel("UPI reference after payment").fill("123456789012");
   await direct.getByLabel("Payment screenshot").setInputFiles({
     name: "payment-proof.png",
     mimeType: "image/png",
-    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAFAAAAA8CAIAAAB+RarbAAAAdklEQVR4nOXOQQEAIACEMKR/57OFPliCnW2USIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzE+Dvw2gVEyAN14Say/AAAAABJRU5ErkJggg==", "base64"),
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAFAAAAA8CAIAAAB+RarbAAAAdklEQVR4nOXOQQEAIACEMKR/57OFPliCnW2USIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzESIzE+Dvw2gVEyAN14Say/AAAAABJRU5ErkJggg==",
+      "base64",
+    ),
   });
   await direct.getByRole("button", { name: "Submit payment proof" }).click();
-  await expect(direct.getByRole("heading", { name: "Payment proof received" })).toBeVisible();
+  await expect(
+    direct.getByRole("heading", { name: "Payment proof received" }),
+  ).toBeVisible();
   await direct.reload();
   await expect(direct.getByText("123456789012", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await page.getByRole("link", { name: "FinLedger home" }).click();
+  await page.getByRole("link", { name: "Pending payments with a screenshot" }).click();
+  await expect(page).toHaveURL(/payments\?status=proof&source=live$/);
+  await expect(page.getByRole("region", { name: "Payments in the last 30 days" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Proof received", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page
+    .getByRole("textbox", { name: "Search payments" })
+    .fill("123456789012");
+  await expect(page.getByText("1 record", { exact: true })).toBeVisible();
+  await page.screenshot({ path: "test-results/workspace-payments.png" });
   await page.getByRole("button", { name: /Direct UPI workshop/ }).click();
   const details = page.getByRole("dialog", { name: "Payment details" });
   await expect(details.getByText("123456789012")).toBeVisible();
-  const screenshot = details.getByRole("img", { name: "Customer-submitted UPI screenshot" });
+  const screenshot = details.getByRole("img", {
+    name: "Customer-submitted UPI screenshot",
+  });
   await expect(screenshot).toBeVisible();
   await expect(screenshot).toHaveJSProperty("naturalWidth", 80);
-  await expect(direct.getByRole("link", { name: "Download PDF receipt" })).toHaveCount(0);
+  await expect(
+    direct.getByRole("link", { name: "Download PDF receipt" }),
+  ).toHaveCount(0);
   await direct.close();
 });

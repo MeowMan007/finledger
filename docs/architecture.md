@@ -21,7 +21,7 @@ Public routes will cover home, product, payments, reconciliation, invoicing, for
 
 ```mermaid
 flowchart LR
-    Browser[React workspace] --> API[FastAPI modular monolith]
+    Browser[React workspace in JavaScript] --> API[FastAPI modular monolith]
     API --> DB[(PostgreSQL)]
     DB --> Outbox[Transactional outbox]
     Outbox -. planned dispatcher .-> Queue[RabbitMQ]
@@ -78,7 +78,7 @@ Evergreen `#176B57`, slate text `#202B32`, neutral background `#F7F8FA`, white s
 
 ## API contract
 
-FastAPI generates the authoritative OpenAPI contract at `/openapi.json` and interactive documentation at `/docs`. Versioned routes start at `/api/v1`. Authentication uses HTTP-only session cookies, with CSRF values returned from authenticated session lookup. Tenant routes are nested under `/organizations/{org_id}` and require verified membership. Writes additionally require an allowed role. Payment creation requires `Idempotency-Key`. Financial values use integer minor units. List endpoints use page and size, capped at 100. Errors use a JSON `detail` value. A generated TypeScript API client remains pending.
+FastAPI generates the authoritative OpenAPI contract at `/openapi.json` and interactive documentation at `/docs`. Versioned routes start at `/api/v1`. Authentication uses HTTP-only session cookies, with CSRF values returned from authenticated session lookup. Tenant routes are nested under `/organizations/{org_id}` and require verified membership. Writes additionally require an allowed role. Payment creation requires `Idempotency-Key`. Financial values use integer minor units. List endpoints use page and size, capped at 100. Errors use a JSON `detail` value. The browser uses the shared JavaScript API client.
 
 ## Decision records
 

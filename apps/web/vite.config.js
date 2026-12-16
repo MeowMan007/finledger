@@ -5,7 +5,10 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: { charts: ['recharts'], framework: ['react', 'react-dom', 'react-router-dom'] },
+        manualChunks: {
+          charts: ["recharts"],
+          framework: ["react", "react-dom", "react-router-dom"],
+        },
       },
     },
   },

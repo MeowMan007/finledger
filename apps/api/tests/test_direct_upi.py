@@ -78,10 +78,15 @@ def test_upi_screenshot_is_private_and_does_not_mark_bill_paid(environment):
     assert client.post(session + '/upi-proof', json=body).status_code == 200
     assert client.get(session).json()['upi_proof_received']
     assert client.get(session).json()['state'] == 'pending'
+    proof_rows = client.get(workspace + '/payments?status=proof&search=123456789012').json()
+    assert [row['id'] for row in proof_rows['items']] == [payment['reference']]
+    assert client.get(workspace + '/payments?status=pending').json()['total'] == 0
     assert client.post(merchant + '/confirm-upi', json={'reference': body['reference']}).status_code == 409
     assert client.post(session + '/upi-reference', json={'reference': '123456789013'}).status_code == 409
     assert client.get(session + '/receipt.pdf').status_code == 409
-    assert client.get(workspace + '/overview?source=live').json()['captured'] == 0
+    overview = client.get(workspace + '/overview?source=live').json()
+    assert overview['captured'] == 0
+    assert overview['proof_count'] == 1
     screenshot = client.get(merchant + '/upi-proof')
     assert screenshot.status_code == 200
     assert screenshot.headers['Content-Type'] == 'image/jpeg'

@@ -110,10 +110,17 @@ def payment_source(source):
     return True
 
 
-def collection(db, model, org_id, search, page, size, source='all'):
+def collection(db, model, org_id, search, page, size, source='all', payment_status='all'):
     query = select(model).where(model.org_id == org_id)
     if model is Payment:
         query = query.where(payment_source(source))
+        if payment_status in ('proof', 'pending'):
+            has_proof = select(UpiProof.payment_id).where(
+                UpiProof.org_id == Payment.org_id, UpiProof.payment_id == Payment.id,
+            ).exists()
+            query = query.where(Payment.state == 'pending', has_proof if payment_status == 'proof' else ~has_proof)
+        elif payment_status != 'all':
+            query = query.where(Payment.state == payment_status)
     if search:
         if model is Customer:
             query = query.where(or_(Customer.name.ilike(f'%{search}%'), Customer.email.ilike(f'%{search}%'), Customer.phone.ilike(f'%{search}%')))
@@ -166,8 +173,13 @@ def add_product(org_id: str, data: ProductInput, member=Depends(membership), db:
     return serialize(product)
 
 @app.get('/api/v1/organizations/{org_id}/payments')
-def payments(org_id: str, search: str = '', source: Literal['all', 'live', 'test'] = 'all', page: int = Query(1, ge=1), size: int = Query(25, ge=1, le=100), member=Depends(membership), db: DBSession = Depends(database, scope="function")):
-    return collection(db, Payment, org_id, search, page, size, source)
+def payments(
+    org_id: str, search: str = '', source: Literal['all', 'live', 'test'] = 'all',
+    status: Literal['all', 'proof', 'pending', 'captured', 'failed'] = 'all',
+    page: int = Query(1, ge=1), size: int = Query(25, ge=1, le=100),
+    member=Depends(membership), db: DBSession = Depends(database, scope='function'),
+):
+    return collection(db, Payment, org_id, search, page, size, source, status)
 
 @app.post('/api/v1/organizations/{org_id}/payments', status_code=201)
 def add_payment(org_id: str, data: PaymentInput, idempotency_key: str = Header(min_length=16, max_length=120), member=Depends(membership), db: DBSession = Depends(database, scope="function")):
@@ -196,7 +208,13 @@ def overview(org_id: str, source: Literal['all', 'live', 'test'] = 'all', days: 
     counts = {state: count for state, amount, count in totals}
     daily = db.execute(select(func.date(Payment.created_at), func.sum(Payment.amount)).where(Payment.org_id == org_id, Payment.state == 'captured', Payment.created_at >= start, payment_source(source)).group_by(func.date(Payment.created_at)).order_by(func.date(Payment.created_at))).all()
     methods = db.execute(select(Payment.method, func.sum(Payment.amount)).where(Payment.org_id == org_id, Payment.state == 'captured', Payment.created_at >= start, payment_source(source)).group_by(Payment.method)).all()
-    return {'currency': 'INR', 'captured': amounts.get('captured', 0), 'pending': amounts.get('pending', 0), 'failed': amounts.get('failed', 0), 'count': sum(counts.values()), 'captured_count': counts.get('captured', 0), 'daily': [{'date': str(date), 'amount': amount} for date, amount in daily], 'methods': [{'method': method, 'amount': amount} for method, amount in methods]}
+    proof_count = db.scalar(
+        select(func.count()).select_from(UpiProof)
+        .join(Payment, (Payment.org_id == UpiProof.org_id) & (Payment.id == UpiProof.payment_id))
+        .where(Payment.org_id == org_id, Payment.created_at >= start,
+               Payment.state == 'pending', payment_source(source))
+    )
+    return {'currency': 'INR', 'captured': amounts.get('captured', 0), 'pending': amounts.get('pending', 0), 'failed': amounts.get('failed', 0), 'count': sum(counts.values()), 'captured_count': counts.get('captured', 0), 'proof_count': proof_count, 'daily': [{'date': str(date), 'amount': amount} for date, amount in daily], 'methods': [{'method': method, 'amount': amount} for method, amount in methods]}
 
 @app.get('/api/v1/organizations/{org_id}/export')
 def export(org_id: str, member=Depends(membership), db: DBSession = Depends(database, scope="function")):

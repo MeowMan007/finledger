@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -8,8 +8,6 @@ import {
   ExternalLink,
   FileText,
   CheckCircle2,
-  GripVertical,
-  Type,
   ListChecks,
   ShieldCheck,
   Download,
@@ -21,82 +19,25 @@ import {
   GraduationCap,
   BriefcaseBusiness,
 } from "lucide-react";
-import { api, money, toPaise, type Me } from "./api";
+import { api, money, toPaise } from "./api";
 import "./collections.css";
-
-type Item = {
-  name: string;
-  quantity: number;
-  unit_price: number;
-  priceText?: string;
-  optional?: boolean;
-  payer_adjustable_quantity?: boolean;
-  max_quantity?: number;
-};
-type Question = {
-  id: string;
-  label: string;
-  kind: string;
-  required: boolean;
-  options: string[];
-  default_value?: string;
-  editable?: boolean;
-  identifier?: boolean;
-  help_text?: string;
-  placeholder?: string;
-};
-type Definition = {
-  title: string;
-  description: string;
-  business_name: string;
-  support_email: string;
-  items: Item[];
-  questions: Question[];
-  note: string;
-  discount: number;
-  tax_basis_points: number;
-  audience?: "public" | "customer";
-  upi_id?: string;
-  collect_phone?: boolean;
-  tracking_field?: "email" | "phone";
-  require_email?: boolean;
-  recipient_name?: string;
-  recipient_email?: string | null;
-  accent_color?: string;
-  cta_label?: string;
-  success_heading?: string;
-  success_message?: string;
-  show_powered_by?: boolean;
-};
-type PublicPage = Definition & {
-  page_version: string;
-  total: number;
-  subtotal: number;
-  tax: number;
-  mode: string;
-};
-type PageRow = {
-  id: string;
-  title: string;
-  token: string;
-  total: number;
-  responses: number;
-  paid: number;
-  collected: number;
-  audience: string;
-};
-function ErrorNotice({ error }: { error: unknown }) {
+function ErrorNotice({ error }) {
   return error ? (
     <p className="error" role="alert">
       {error instanceof Error ? error.message : "Unable to complete request"}
     </p>
   ) : null;
 }
-function computeBill(data: Definition, itemQuantities?: Record<string, number>) {
-  const effectiveItems = data.items.map((entry, index) => {
-    const qty = itemQuantities ? (itemQuantities[String(index)] ?? (entry.optional ? 0 : entry.quantity)) : entry.quantity;
-    return { ...entry, quantity: qty };
-  }).filter((entry) => entry.quantity > 0);
+function computeBill(data, itemQuantities) {
+  const effectiveItems = data.items
+    .map((entry, index) => {
+      const qty = itemQuantities
+        ? (itemQuantities[String(index)] ??
+          (entry.optional ? 0 : entry.quantity))
+        : entry.quantity;
+      return { ...entry, quantity: qty };
+    })
+    .filter((entry) => entry.quantity > 0);
   const subtotal = effectiveItems.reduce(
     (sum, item) => sum + item.quantity * item.unit_price,
     0,
@@ -111,14 +52,11 @@ function computeBill(data: Definition, itemQuantities?: Record<string, number>) 
     total: subtotal - data.discount + tax,
   };
 }
-function Bill({
-  data,
-  itemQuantities,
-}: {
-  data: Definition;
-  itemQuantities?: Record<string, number>;
-}) {
-  const { effectiveItems, subtotal, tax, total } = computeBill(data, itemQuantities);
+function Bill({ data, itemQuantities }) {
+  const { effectiveItems, subtotal, tax, total } = computeBill(
+    data,
+    itemQuantities,
+  );
   return (
     <div className="bill">
       <div className="bill-head">
@@ -159,7 +97,7 @@ function Bill({
     </div>
   );
 }
-function Share({ token }: { token: string }) {
+function Share({ token }) {
   const [message, setMessage] = useState("");
   const url = window.location.origin + "/pay/" + token;
   return (
@@ -209,15 +147,14 @@ function Share({ token }: { token: string }) {
     </div>
   );
 }
-export function EditBuilder({ me, pageId }: { me: Me; pageId: string }) {
+export function EditBuilder({ me, pageId }) {
   const location = useLocation();
   const org =
     new URLSearchParams(location.search).get("workspace") ??
     me.organizations[0]?.id;
   const query = useQuery({
     queryKey: ["edit-page", org, pageId],
-    queryFn: () =>
-      api<Definition>("/organizations/" + org + "/payment-pages/" + pageId),
+    queryFn: () => api("/organizations/" + org + "/payment-pages/" + pageId),
   });
   if (query.isPending) return <main className="loading">Loading form…</main>;
   if (!query.data)
@@ -244,9 +181,8 @@ const ACCENT_PRESETS = [
   "#be123c",
   "#0f172a",
 ];
-
-function createTemplate(kind: string, businessName: string, supportEmail: string): Definition {
-  const base: Definition = {
+function createTemplate(kind, businessName, supportEmail) {
+  const base = {
     audience: "public",
     collect_phone: true,
     tracking_field: "phone",
@@ -257,7 +193,16 @@ function createTemplate(kind: string, businessName: string, supportEmail: string
     description: "",
     business_name: businessName,
     support_email: supportEmail,
-    items: [{ name: "", quantity: 1, unit_price: 0, optional: false, payer_adjustable_quantity: false, max_quantity: 10 }],
+    items: [
+      {
+        name: "",
+        quantity: 1,
+        unit_price: 0,
+        optional: false,
+        payer_adjustable_quantity: false,
+        max_quantity: 10,
+      },
+    ],
     questions: [],
     note: "",
     discount: 0,
@@ -276,12 +221,38 @@ function createTemplate(kind: string, businessName: string, supportEmail: string
       accent_color: "#1d4ed8",
       cta_label: "Pay & Reserve Seat",
       items: [
-        { name: "General Admission Pass", quantity: 1, unit_price: 49900, optional: false, payer_adjustable_quantity: true, max_quantity: 5 },
-        { name: "Printed Workbook Add-on", quantity: 1, unit_price: 15000, optional: true, payer_adjustable_quantity: false, max_quantity: 1 },
+        {
+          name: "General Admission Pass",
+          quantity: 1,
+          unit_price: 49900,
+          optional: false,
+          payer_adjustable_quantity: true,
+          max_quantity: 5,
+        },
+        {
+          name: "Printed Workbook Add-on",
+          quantity: 1,
+          unit_price: 15000,
+          optional: true,
+          payer_adjustable_quantity: false,
+          max_quantity: 1,
+        },
       ],
       questions: [
-        { id: "tracks", label: "Tracks you plan to attend", kind: "checkboxes", required: true, options: ["Payments & Ledger", "Product Design", "Deployment"] },
-        { id: "tshirt", label: "T-shirt size", kind: "select", required: false, options: ["S", "M", "L", "XL"] },
+        {
+          id: "tracks",
+          label: "Tracks you plan to attend",
+          kind: "checkboxes",
+          required: true,
+          options: ["Payments & Ledger", "Product Design", "Deployment"],
+        },
+        {
+          id: "tshirt",
+          label: "T-shirt size",
+          kind: "select",
+          required: false,
+          options: ["S", "M", "L", "XL"],
+        },
       ],
     };
   }
@@ -289,14 +260,38 @@ function createTemplate(kind: string, businessName: string, supportEmail: string
     return {
       ...base,
       title: "Monthly Cohort Tuition Fee",
-      description: "Tracked by your registered mobile number. Email is optional.",
+      description:
+        "Tracked by your registered mobile number. Email is optional.",
       require_email: false,
       accent_color: "#7c3aed",
       cta_label: "Complete Fee Payment",
-      items: [{ name: "Monthly Batch Tuition", quantity: 1, unit_price: 250000, optional: false, payer_adjustable_quantity: false, max_quantity: 1 }],
+      items: [
+        {
+          name: "Monthly Batch Tuition",
+          quantity: 1,
+          unit_price: 250000,
+          optional: false,
+          payer_adjustable_quantity: false,
+          max_quantity: 1,
+        },
+      ],
       questions: [
-        { id: "student_id", label: "Student ID", kind: "text", required: true, identifier: true, options: [], placeholder: "e.g. COH-2026-042" },
-        { id: "batch", label: "Batch timing", kind: "radio", required: true, options: ["Morning (8 AM)", "Evening (7 PM)"] },
+        {
+          id: "student_id",
+          label: "Student ID",
+          kind: "text",
+          required: true,
+          identifier: true,
+          options: [],
+          placeholder: "e.g. COH-2026-042",
+        },
+        {
+          id: "batch",
+          label: "Batch timing",
+          kind: "radio",
+          required: true,
+          options: ["Morning (8 AM)", "Evening (7 PM)"],
+        },
       ],
     };
   }
@@ -304,39 +299,63 @@ function createTemplate(kind: string, businessName: string, supportEmail: string
     return {
       ...base,
       title: "1-on-1 Advisory Session",
-      description: "Book a 60-minute review and share your project link beforehand.",
+      description:
+        "Book a 60-minute review and share your project link beforehand.",
       accent_color: "#0f172a",
       cta_label: "Pay & Confirm Slot",
       items: [
-        { name: "60-min Strategy Call", quantity: 1, unit_price: 150000, optional: false, payer_adjustable_quantity: false, max_quantity: 1 },
-        { name: "Written Audit Follow-up", quantity: 1, unit_price: 50000, optional: true, payer_adjustable_quantity: false, max_quantity: 1 },
+        {
+          name: "60-min Strategy Call",
+          quantity: 1,
+          unit_price: 150000,
+          optional: false,
+          payer_adjustable_quantity: false,
+          max_quantity: 1,
+        },
+        {
+          name: "Written Audit Follow-up",
+          quantity: 1,
+          unit_price: 50000,
+          optional: true,
+          payer_adjustable_quantity: false,
+          max_quantity: 1,
+        },
       ],
       questions: [
-        { id: "preferred_date", label: "Preferred session date", kind: "date", required: true, options: [] },
-        { id: "project_url", label: "Project or portfolio URL", kind: "url", required: false, options: [], placeholder: "https://example.com" },
-        { id: "agree", label: "I agree to the 24-hour rescheduling policy", kind: "consent", required: true, options: [] },
+        {
+          id: "preferred_date",
+          label: "Preferred session date",
+          kind: "date",
+          required: true,
+          options: [],
+        },
+        {
+          id: "project_url",
+          label: "Project or portfolio URL",
+          kind: "url",
+          required: false,
+          options: [],
+          placeholder: "https://example.com",
+        },
+        {
+          id: "agree",
+          label: "I agree to the 24-hour rescheduling policy",
+          kind: "consent",
+          required: true,
+          options: [],
+        },
       ],
     };
   }
   return base;
 }
-
-export function Builder({
-  me,
-  initial,
-  initialOrg,
-  pageId,
-}: {
-  me: Me;
-  initial?: Definition;
-  initialOrg?: string;
-  pageId?: string;
-}) {
+export function Builder({ me, initial, initialOrg, pageId }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const orgId = initialOrg ?? me.organizations[0]?.id ?? "";
-  const workspaceName = me.organizations.find((workspace) => workspace.id === orgId)?.name ?? "";
-  const [data, setData] = useState<Definition>(
+  const workspaceName =
+    me.organizations.find((workspace) => workspace.id === orgId)?.name ?? "";
+  const [data, setData] = useState(
     initial
       ? {
           require_email: true,
@@ -350,28 +369,37 @@ export function Builder({
       : createTemplate("blank", workspaceName, me.email),
   );
   const [operationKey] = useState(() => crypto.randomUUID());
-  const [published, setPublished] = useState<string | null>(null);
+  const [published, setPublished] = useState(null);
   const [tab, setTab] = useState("bill");
-  const [previewDevice, setPreviewDevice] = useState<"desktop" | "mobile">("desktop");
+  const [previewDevice, setPreviewDevice] = useState("desktop");
   const [showPreview, setShowPreview] = useState(false);
-  const [validationErrors, setValidationErrors] = useState<string[]>([]);
+  const [validationErrors, setValidationErrors] = useState([]);
   const mutation = useMutation({
     mutationFn: () =>
-      api<{ token: string }>(
+      api(
         "/organizations/" +
           orgId +
           "/payment-pages" +
           (pageId ? "/" + pageId + "/versions" : ""),
         {
           ...data,
-          items: data.items.map(({ name, quantity, unit_price, optional, payer_adjustable_quantity, max_quantity }) => ({
-            name,
-            quantity,
-            unit_price,
-            optional: !!optional,
-            payer_adjustable_quantity: !!payer_adjustable_quantity,
-            max_quantity: max_quantity ?? Math.max(10, quantity),
-          })),
+          items: data.items.map(
+            ({
+              name,
+              quantity,
+              unit_price,
+              optional,
+              payer_adjustable_quantity,
+              max_quantity,
+            }) => ({
+              name,
+              quantity,
+              unit_price,
+              optional: !!optional,
+              payer_adjustable_quantity: !!payer_adjustable_quantity,
+              max_quantity: max_quantity ?? Math.max(10, quantity),
+            }),
+          ),
         },
         operationKey,
       ),
@@ -387,7 +415,7 @@ export function Builder({
     onError: () => window.scrollTo({ top: 0, behavior: "smooth" }),
   });
   function attemptPublish() {
-    const errors: string[] = [];
+    const errors = [];
     if (data.title.trim().length < 2)
       errors.push("Enter a payment page title with at least two characters.");
     if (data.business_name.trim().length < 2)
@@ -407,8 +435,13 @@ export function Builder({
         errors.push(`Enter a positive whole quantity for item ${index + 1}.`);
       if (!Number.isInteger(item.unit_price) || item.unit_price <= 0)
         errors.push(`Enter a valid price for item ${index + 1}.`);
-      if (item.payer_adjustable_quantity && (item.max_quantity ?? 10) < item.quantity)
-        errors.push(`Set maximum quantity >= default quantity for item ${index + 1}.`);
+      if (
+        item.payer_adjustable_quantity &&
+        (item.max_quantity ?? 10) < item.quantity
+      )
+        errors.push(
+          `Set maximum quantity >= default quantity for item ${index + 1}.`,
+        );
     });
     if (data.items.every((entry) => entry.optional))
       errors.push("Include at least one required bill item.");
@@ -447,12 +480,12 @@ export function Builder({
     }
     mutation.mutate();
   }
-  function set<K extends keyof Definition>(key: K, value: Definition[K]) {
+  function set(key, value) {
     setValidationErrors([]);
     if (mutation.error) mutation.reset();
     setData((previous) => ({ ...previous, [key]: value }));
   }
-  function item(index: number, patch: Partial<Item>) {
+  function item(index, patch) {
     set(
       "items",
       data.items.map((value, position) =>
@@ -460,7 +493,7 @@ export function Builder({
       ),
     );
   }
-  function question(index: number, patch: Partial<Question>) {
+  function question(index, patch) {
     set(
       "questions",
       data.questions.map((value, position) =>
@@ -485,16 +518,35 @@ export function Builder({
       <header className="builder-header">
         <div>
           <h1>{pageId ? "Edit payment form" : "Create a payment form"}</h1>
-          <p>Build the bill, collect customer details, and publish a shareable link.</p>
+          <p>
+            Build the bill, collect customer details, and publish a shareable
+            link.
+          </p>
         </div>
         <div className="builder-actions">
-          <span className="draft-label">{pageId ? "Editing published form" : "Draft"}</span>
-          <button type="button" className="builder-preview-toggle" aria-expanded={showPreview}
-            aria-controls="builder-preview" onClick={() => setShowPreview((visible) => !visible)}>
+          <span className="draft-label">
+            {pageId ? "Editing published form" : "Draft"}
+          </span>
+          <button
+            type="button"
+            className="builder-preview-toggle"
+            aria-expanded={showPreview}
+            aria-controls="builder-preview"
+            onClick={() => setShowPreview((visible) => !visible)}
+          >
             <Eye size={16} /> {showPreview ? "Back to editor" : "Preview"}
           </button>
-          <button className="primary" type="submit" form="page-builder" disabled={mutation.isPending}>
-            {mutation.isPending ? "Publishing…" : pageId ? "Update published form" : "Publish & get link"}
+          <button
+            className="primary"
+            type="submit"
+            form="page-builder"
+            disabled={mutation.isPending}
+          >
+            {mutation.isPending
+              ? "Publishing…"
+              : pageId
+                ? "Update published form"
+                : "Publish & get link"}
           </button>
         </div>
       </header>
@@ -504,10 +556,18 @@ export function Builder({
           { id: "questions", label: "Customer questions", icon: ListChecks },
           { id: "appearance", label: "Appearance", icon: Palette },
         ].map((section) => (
-          <button key={section.id} type="button" aria-pressed={tab === section.id}
+          <button
+            key={section.id}
+            type="button"
+            aria-pressed={tab === section.id}
             className={tab === section.id ? "selected" : ""}
-            onClick={() => { setTab(section.id); setShowPreview(false); }}>
-            <section.icon size={16} />{section.label}
+            onClick={() => {
+              setTab(section.id);
+              setShowPreview(false);
+            }}
+          >
+            <section.icon size={16} />
+            {section.label}
           </button>
         ))}
       </nav>
@@ -543,7 +603,11 @@ export function Builder({
                     { id: "blank", label: "Blank form", icon: FileText },
                     { id: "event", label: "Event", icon: CalendarDays },
                     { id: "tuition", label: "Tuition", icon: GraduationCap },
-                    { id: "consult", label: "Consultation", icon: BriefcaseBusiness },
+                    {
+                      id: "consult",
+                      label: "Consultation",
+                      icon: BriefcaseBusiness,
+                    },
                   ].map((tpl) => (
                     <button
                       key={tpl.id}
@@ -551,12 +615,18 @@ export function Builder({
                       onClick={() => {
                         setValidationErrors([]);
                         setData({
-                          ...createTemplate(tpl.id, data.business_name, data.support_email),
+                          ...createTemplate(
+                            tpl.id,
+                            data.business_name,
+                            data.support_email,
+                          ),
                           upi_id: data.upi_id,
                         });
                       }}
                     >
-                      <span className="template-icon"><tpl.icon size={17} /></span>
+                      <span className="template-icon">
+                        <tpl.icon size={17} />
+                      </span>
                       {tpl.label}
                     </button>
                   ))}
@@ -564,173 +634,184 @@ export function Builder({
               </div>
             )}
             <section className="editor-section">
-            <h2>Page details</h2>
-            <label>
-              Payment page title
-              <input
-                placeholder="e.g. Website design package"
-                value={data.title}
-                onChange={(event) => set("title", event.target.value)}
-                maxLength={120}
-              />
-            </label>
-            <label>
-              Description
-              <textarea
-                placeholder="Explain what is included and what happens next."
-                value={data.description}
-                onChange={(event) => set("description", event.target.value)}
-                maxLength={2000}
-              />
-            </label>
-            <div className="two-fields">
+              <h2>Page details</h2>
               <label>
-                Business name
+                Payment page title
                 <input
-                  value={data.business_name}
-                  onChange={(event) => set("business_name", event.target.value)}
+                  placeholder="e.g. Website design package"
+                  value={data.title}
+                  onChange={(event) => set("title", event.target.value)}
+                  maxLength={120}
                 />
               </label>
               <label>
-                Support email
-                <input
-                  type="email"
-                  value={data.support_email}
-                  onChange={(event) => set("support_email", event.target.value)}
+                Description
+                <textarea
+                  placeholder="Explain what is included and what happens next."
+                  value={data.description}
+                  onChange={(event) => set("description", event.target.value)}
+                  maxLength={2000}
                 />
               </label>
-            </div>
-            </section>
-            <section className="editor-section">
-              <h2>Audience</h2>
-            <div className="audience-options">
-              <label>
-                <input
-                  type="radio"
-                  name="audience"
-                  checked={data.audience !== "customer"}
-                  disabled={!!pageId}
-                  onChange={() =>
-                    setData((previous) => ({
-                      ...previous,
-                      audience: "public",
-                      recipient_name: "",
-                      recipient_email: null,
-                    }))
-                  }
-                />
-                Public form
-                <small>
-                  One reusable link. Each person enters their own details.
-                </small>
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  name="audience"
-                  checked={data.audience === "customer"}
-                  disabled={!!pageId}
-                  onChange={() => set("audience", "customer")}
-                />
-                Particular customer
-                <small>A request addressed to a named recipient.</small>
-              </label>
-            </div>
-            {data.audience === "customer" && (
               <div className="two-fields">
                 <label>
-                  Recipient name
+                  Business name
                   <input
-                    value={data.recipient_name ?? ""}
-                    readOnly={!!pageId}
+                    value={data.business_name}
                     onChange={(event) =>
-                      set("recipient_name", event.target.value)
+                      set("business_name", event.target.value)
                     }
                   />
                 </label>
                 <label>
-                  Recipient email
+                  Support email
                   <input
                     type="email"
-                    value={data.recipient_email ?? ""}
-                    readOnly={!!pageId}
+                    value={data.support_email}
                     onChange={(event) =>
-                      set("recipient_email", event.target.value || null)
+                      set("support_email", event.target.value)
                     }
                   />
                 </label>
               </div>
-            )}
-            <h2>Customer tracking</h2>
-            <label className="checkbox-label">
-              <input
-                type="checkbox"
-                checked={data.collect_phone ?? false}
-                onChange={(event) =>
-                  setData((previous) => ({
-                    ...previous,
-                    collect_phone: event.target.checked,
-                    tracking_field: event.target.checked
-                      ? previous.tracking_field
-                      : "email",
-                    require_email: event.target.checked
-                      ? previous.require_email
-                      : true,
-                  }))
-                }
-              />
-              Collect a phone number
-            </label>
-            <label>
-              Match customers by
-              <select
-                value={data.tracking_field ?? "email"}
-                onChange={(event) => {
-                  const next = event.target.value as "email" | "phone";
-                  setData((previous) => ({
-                    ...previous,
-                    tracking_field: next,
-                    require_email: next === "email" ? true : previous.require_email,
-                  }));
-                }}
-              >
-                <option value="email">Email address</option>
-                <option value="phone" disabled={!data.collect_phone}>
-                  Phone number
-                </option>
-              </select>
-            </label>
-            {data.audience !== "customer" && data.collect_phone && data.tracking_field === "phone" && (
+            </section>
+            <section className="editor-section">
+              <h2>Audience</h2>
+              <div className="audience-options">
+                <label>
+                  <input
+                    type="radio"
+                    name="audience"
+                    checked={data.audience !== "customer"}
+                    disabled={!!pageId}
+                    onChange={() =>
+                      setData((previous) => ({
+                        ...previous,
+                        audience: "public",
+                        recipient_name: "",
+                        recipient_email: null,
+                      }))
+                    }
+                  />
+                  Public form
+                  <small>
+                    One reusable link. Each person enters their own details.
+                  </small>
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="audience"
+                    checked={data.audience === "customer"}
+                    disabled={!!pageId}
+                    onChange={() => set("audience", "customer")}
+                  />
+                  Particular customer
+                  <small>A request addressed to a named recipient.</small>
+                </label>
+              </div>
+              {data.audience === "customer" && (
+                <div className="two-fields">
+                  <label>
+                    Recipient name
+                    <input
+                      value={data.recipient_name ?? ""}
+                      readOnly={!!pageId}
+                      onChange={(event) =>
+                        set("recipient_name", event.target.value)
+                      }
+                    />
+                  </label>
+                  <label>
+                    Recipient email
+                    <input
+                      type="email"
+                      value={data.recipient_email ?? ""}
+                      readOnly={!!pageId}
+                      onChange={(event) =>
+                        set("recipient_email", event.target.value || null)
+                      }
+                    />
+                  </label>
+                </div>
+              )}
+              <h2>Customer tracking</h2>
               <label className="checkbox-label">
                 <input
                   type="checkbox"
-                  checked={data.require_email !== false}
-                  onChange={(event) => set("require_email", event.target.checked)}
+                  checked={data.collect_phone ?? false}
+                  onChange={(event) =>
+                    setData((previous) => ({
+                      ...previous,
+                      collect_phone: event.target.checked,
+                      tracking_field: event.target.checked
+                        ? previous.tracking_field
+                        : "email",
+                      require_email: event.target.checked
+                        ? previous.require_email
+                        : true,
+                    }))
+                  }
                 />
-                Require email address
+                Collect a phone number
               </label>
-            )}
-            <p className="muted">Choose how repeat customers are grouped in your payment records.</p>
+              <label>
+                Match customers by
+                <select
+                  value={data.tracking_field ?? "email"}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setData((previous) => ({
+                      ...previous,
+                      tracking_field: next,
+                      require_email:
+                        next === "email" ? true : previous.require_email,
+                    }));
+                  }}
+                >
+                  <option value="email">Email address</option>
+                  <option value="phone" disabled={!data.collect_phone}>
+                    Phone number
+                  </option>
+                </select>
+              </label>
+              {data.audience !== "customer" &&
+                data.collect_phone &&
+                data.tracking_field === "phone" && (
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={data.require_email !== false}
+                      onChange={(event) =>
+                        set("require_email", event.target.checked)
+                      }
+                    />
+                    Require email address
+                  </label>
+                )}
+              <p className="muted">
+                Choose how repeat customers are grouped in your payment records.
+              </p>
             </section>
             <section className="editor-section">
               <h2>Payment setup</h2>
-            <label>
-              Your UPI ID (optional)
-              <input
-                value={data.upi_id ?? ""}
-                placeholder="yourbusiness@bank"
-                autoCapitalize="none"
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={120}
-                onChange={(event) => set("upi_id", event.target.value.trim())}
-              />
-            </label>
-            <p className="muted">
-              Enter a UPI ID you can check in your bank or UPI app. FinLedger creates
-              a QR for each bill. Review the reference and screenshot in Payments.
-              Leave this blank to use your workspace checkout.
-            </p>
+              <label>
+                Your UPI ID (optional)
+                <input
+                  value={data.upi_id ?? ""}
+                  placeholder="yourbusiness@bank"
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={120}
+                  onChange={(event) => set("upi_id", event.target.value.trim())}
+                />
+              </label>
+              <p className="muted">
+                Enter a UPI ID you can check in your bank or UPI app. FinLedger
+                creates a QR for each bill. Review the reference and screenshot
+                in Payments. Leave this blank to use your workspace checkout.
+              </p>
             </section>
           </div>
           <section className="editor-section" hidden={tab !== "bill"}>
@@ -823,7 +904,10 @@ export function Builder({
                       onChange={(event) =>
                         item(index, {
                           payer_adjustable_quantity: event.target.checked,
-                          max_quantity: Math.max(value.max_quantity ?? 10, value.quantity),
+                          max_quantity: Math.max(
+                            value.max_quantity ?? 10,
+                            value.quantity,
+                          ),
                         })
                       }
                     />
@@ -838,7 +922,9 @@ export function Builder({
                         max={1000}
                         value={value.max_quantity ?? 10}
                         onChange={(event) =>
-                          item(index, { max_quantity: Number(event.target.value) })
+                          item(index, {
+                            max_quantity: Number(event.target.value),
+                          })
                         }
                       />
                     </label>
@@ -914,7 +1000,12 @@ export function Builder({
                   <button
                     key={hex}
                     type="button"
-                    className={"swatch " + ((data.accent_color ?? "#176b57").toLowerCase() === hex ? "active" : "")}
+                    className={
+                      "swatch " +
+                      ((data.accent_color ?? "#176b57").toLowerCase() === hex
+                        ? "active"
+                        : "")
+                    }
                     style={{ background: hex }}
                     aria-label={"Accent color " + hex}
                     onClick={() => set("accent_color", hex)}
@@ -942,14 +1033,19 @@ export function Builder({
                 <input
                   value={data.success_heading ?? "Test payment complete"}
                   maxLength={120}
-                  onChange={(event) => set("success_heading", event.target.value)}
+                  onChange={(event) =>
+                    set("success_heading", event.target.value)
+                  }
                 />
               </label>
             </div>
             <label>
               Confirmation message
               <input
-                value={data.success_message ?? "Your response and payment record have been saved."}
+                value={
+                  data.success_message ??
+                  "Your response and payment record have been saved."
+                }
                 maxLength={500}
                 onChange={(event) => set("success_message", event.target.value)}
               />
@@ -958,7 +1054,9 @@ export function Builder({
               <input
                 type="checkbox"
                 checked={data.show_powered_by !== false}
-                onChange={(event) => set("show_powered_by", event.target.checked)}
+                onChange={(event) =>
+                  set("show_powered_by", event.target.checked)
+                }
               />
               Show Powered by finledger badge
             </label>
@@ -966,12 +1064,19 @@ export function Builder({
           <section hidden={tab !== "questions"} className="question-editor">
             <div className="included-fields">
               <CheckCircle2 size={18} />
-              Name{data.require_email !== false ? " and email are" : " is"} included{data.collect_phone ? `, plus a required phone number${data.tracking_field === "phone" ? " (primary key)" : ""}` : ""}
+              Name{data.require_email !== false ? " and email are" : " is"}{" "}
+              included
+              {data.collect_phone
+                ? `, plus a required phone number${data.tracking_field === "phone" ? " (primary key)" : ""}`
+                : ""}
             </div>
             {data.questions.map((value, index) => (
               <div className="editor-section" key={value.id}>
                 <div className="section-title">
-                  <h2>{value.kind === "section" ? "Content section" : "Question"} {index + 1}</h2>
+                  <h2>
+                    {value.kind === "section" ? "Content section" : "Question"}{" "}
+                    {index + 1}
+                  </h2>
                   <div>
                     <button
                       type="button"
@@ -1038,7 +1143,9 @@ export function Builder({
                   </div>
                 </div>
                 <label>
-                  {value.kind === "section" ? "Section heading" : "Question label"}
+                  {value.kind === "section"
+                    ? "Section heading"
+                    : "Question label"}
                   <input
                     value={value.label}
                     onChange={(event) =>
@@ -1066,7 +1173,9 @@ export function Builder({
                     <option value="number">Number</option>
                     <option value="select">Dropdown</option>
                     <option value="radio">Multiple choice</option>
-                    <option value="checkboxes">Checkboxes (multi-select)</option>
+                    <option value="checkboxes">
+                      Checkboxes (multi-select)
+                    </option>
                     <option value="consent">Consent checkbox</option>
                     <option value="phone">Phone number</option>
                     <option value="date">Date</option>
@@ -1087,61 +1196,85 @@ export function Builder({
                     />
                   </label>
                 )}
-                <label>{value.kind === "section" ? "Section content" : "Help text"}<textarea value={value.help_text ?? ""} maxLength={2000} onChange={event => question(index, {help_text:event.target.value})} /></label>
-                {value.kind !== "section" && <>
-                <label>Placeholder<input value={value.placeholder ?? ""} maxLength={160} onChange={event => question(index, {placeholder:event.target.value})} /></label>
-                <label className="checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={value.required}
-                    disabled={value.identifier === true}
+                <label>
+                  {value.kind === "section" ? "Section content" : "Help text"}
+                  <textarea
+                    value={value.help_text ?? ""}
+                    maxLength={2000}
                     onChange={(event) =>
-                      question(index, { required: event.target.checked })
+                      question(index, { help_text: event.target.value })
                     }
                   />
-                  Required answer
                 </label>
-                <label className="checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={value.identifier ?? false}
-                    onChange={(event) =>
-                      question(index, {
-                        identifier: event.target.checked,
-                        required: event.target.checked || value.required,
-                      })
-                    }
-                  />
-                  Use this answer to identify the response
-                </label>
-                <p className="muted">
-                  For example, student ID, membership number, or booking
-                  reference.
-                </p>
-                {value.kind !== "consent" && (
+                {value.kind !== "section" && (
                   <>
                     <label>
-                      Default or fixed value
+                      Placeholder
                       <input
-                        value={value.default_value ?? ""}
+                        value={value.placeholder ?? ""}
+                        maxLength={160}
                         onChange={(event) =>
-                          question(index, { default_value: event.target.value })
+                          question(index, { placeholder: event.target.value })
                         }
                       />
                     </label>
                     <label className="checkbox-label">
                       <input
                         type="checkbox"
-                        checked={value.editable !== false}
+                        checked={value.required}
+                        disabled={value.identifier === true}
                         onChange={(event) =>
-                          question(index, { editable: event.target.checked })
+                          question(index, { required: event.target.checked })
                         }
                       />
-                      Payer can edit this field
+                      Required answer
                     </label>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={value.identifier ?? false}
+                        onChange={(event) =>
+                          question(index, {
+                            identifier: event.target.checked,
+                            required: event.target.checked || value.required,
+                          })
+                        }
+                      />
+                      Use this answer to identify the response
+                    </label>
+                    <p className="muted">
+                      For example, student ID, membership number, or booking
+                      reference.
+                    </p>
+                    {value.kind !== "consent" && (
+                      <>
+                        <label>
+                          Default or fixed value
+                          <input
+                            value={value.default_value ?? ""}
+                            onChange={(event) =>
+                              question(index, {
+                                default_value: event.target.value,
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="checkbox-label">
+                          <input
+                            type="checkbox"
+                            checked={value.editable !== false}
+                            onChange={(event) =>
+                              question(index, {
+                                editable: event.target.checked,
+                              })
+                            }
+                          />
+                          Payer can edit this field
+                        </label>
+                      </>
+                    )}
                   </>
                 )}
-                </>}
               </div>
             ))}
             <div className="field-palette">
@@ -1170,7 +1303,11 @@ export function Builder({
                           label: "",
                           kind: item.kind,
                           required: item.kind !== "section",
-                          options: ["select", "radio", "checkboxes"].includes(item.kind) ? ["Option 1", "Option 2"] : [],
+                          options: ["select", "radio", "checkboxes"].includes(
+                            item.kind,
+                          )
+                            ? ["Option 1", "Option 2"]
+                            : [],
                           help_text: "",
                         },
                       ])
@@ -1203,58 +1340,100 @@ export function Builder({
             </button>
           </section>
         </form>
-        <aside className={"builder-preview preview-" + previewDevice} id="builder-preview" aria-label="Customer preview">
+        <aside
+          className={"builder-preview preview-" + previewDevice}
+          id="builder-preview"
+          aria-label="Customer preview"
+        >
           <div className="preview-toolbar">
-            <div className="preview-label"><Eye size={16} /> Customer preview</div>
-            <div className="preview-devices" role="group" aria-label="Preview viewport">
-              <button type="button" aria-label="Desktop preview" aria-pressed={previewDevice === "desktop"} onClick={() => setPreviewDevice("desktop")}><Monitor size={16} /></button>
-              <button type="button" aria-label="Mobile preview" aria-pressed={previewDevice === "mobile"} onClick={() => setPreviewDevice("mobile")}><Smartphone size={16} /></button>
+            <div className="preview-label">
+              <Eye size={16} /> Customer preview
+            </div>
+            <div
+              className="preview-devices"
+              role="group"
+              aria-label="Preview viewport"
+            >
+              <button
+                type="button"
+                aria-label="Desktop preview"
+                aria-pressed={previewDevice === "desktop"}
+                onClick={() => setPreviewDevice("desktop")}
+              >
+                <Monitor size={16} />
+              </button>
+              <button
+                type="button"
+                aria-label="Mobile preview"
+                aria-pressed={previewDevice === "mobile"}
+                onClick={() => setPreviewDevice("mobile")}
+              >
+                <Smartphone size={16} />
+              </button>
             </div>
           </div>
           <div className="preview-stage">
-          <div
-            className="preview-paper"
-            style={{ "--brand-accent": data.accent_color || "#176b57" } as CSSProperties}
-          >
-            <div className="merchant-monogram">
-              {data.business_name.slice(0, 1)}
-            </div>
-            <span className="muted">{data.business_name}</span>
-            <h2>{data.title || "Your payment page"}</h2>
-            <p>{data.description || "Your description will appear here."}</p>
-            <Bill data={data} />
-            <h3>Your details</h3>
-            <div className="preview-input">Full name *</div>
-            {data.require_email !== false ? (
-              <div className="preview-input">Email address *</div>
-            ) : (
-              <div className="preview-input">Email address (optional)</div>
-            )}
-            {data.collect_phone && <div className="preview-input">Phone number * {data.tracking_field === "phone" ? "· Primary tracking field" : ""}</div>}
-            {data.questions.map((value) => (
-              <div className={value.kind === "section" ? "form-content" : "preview-input"} key={value.id}>
-                {value.kind === "section" ? <h3>{value.label || "Section heading"}</h3> : value.label || "Untitled question"}
-                {value.required ? " *" : ""}
-                {value.help_text && <p>{value.help_text}</p>}
-                {value.kind !== "section" && <small>{value.default_value || value.placeholder || value.options.join(" · ")}</small>}
+            <div
+              className="preview-paper"
+              style={{ "--brand-accent": data.accent_color || "#176b57" }}
+            >
+              <div className="merchant-monogram">
+                {data.business_name.slice(0, 1)}
               </div>
-            ))}
-            <div className="preview-pay">{data.cta_label || "Continue to payment"}</div>
-            <p className="preview-note">PDF receipt after confirmation</p>
-          </div>
+              <span className="muted">{data.business_name}</span>
+              <h2>{data.title || "Your payment page"}</h2>
+              <p>{data.description || "Your description will appear here."}</p>
+              <Bill data={data} />
+              <h3>Your details</h3>
+              <div className="preview-input">Full name *</div>
+              {data.require_email !== false ? (
+                <div className="preview-input">Email address *</div>
+              ) : (
+                <div className="preview-input">Email address (optional)</div>
+              )}
+              {data.collect_phone && (
+                <div className="preview-input">
+                  Phone number *{" "}
+                  {data.tracking_field === "phone"
+                    ? "· Primary tracking field"
+                    : ""}
+                </div>
+              )}
+              {data.questions.map((value) => (
+                <div
+                  className={
+                    value.kind === "section" ? "form-content" : "preview-input"
+                  }
+                  key={value.id}
+                >
+                  {value.kind === "section" ? (
+                    <h3>{value.label || "Section heading"}</h3>
+                  ) : (
+                    value.label || "Untitled question"
+                  )}
+                  {value.required ? " *" : ""}
+                  {value.help_text && <p>{value.help_text}</p>}
+                  {value.kind !== "section" && (
+                    <small>
+                      {value.default_value ||
+                        value.placeholder ||
+                        value.options.join(" · ")}
+                    </small>
+                  )}
+                </div>
+              ))}
+              <div className="preview-pay">
+                {data.cta_label || "Continue to payment"}
+              </div>
+              <p className="preview-note">PDF receipt after confirmation</p>
+            </div>
           </div>
         </aside>
       </div>
     </div>
   );
 }
-function PhoneHistory({
-  base,
-  selectedPhone,
-}: {
-  base: string;
-  selectedPhone?: string;
-}) {
+function PhoneHistory({ base, selectedPhone }) {
   const [input, setInput] = useState(selectedPhone ?? "");
   const [submitted, setSubmitted] = useState(selectedPhone ?? "");
   useEffect(() => {
@@ -1267,22 +1446,11 @@ function PhoneHistory({
     queryKey: [base, "phone-history", submitted],
     enabled: submitted.length > 0,
     queryFn: () =>
-      api<{
-        phone: string;
-        responses: number;
-        paid: number;
-        collected: number;
-        items: {
-          id: string;
-          reference: string;
-          name: string;
-          email: string;
-          title: string;
-          state: string;
-          amount: number;
-          created_at: string;
-        }[];
-      }>(base + "/collection-phone-history?phone=" + encodeURIComponent(submitted)),
+      api(
+        base +
+          "/collection-phone-history?phone=" +
+          encodeURIComponent(submitted),
+      ),
   });
   return (
     <section className="panel phone-history">
@@ -1290,7 +1458,8 @@ function PhoneHistory({
         <div>
           <h3>Phone payment lookup</h3>
           <p className="muted">
-            Use a payer mobile number as a primary key to inspect all linked submissions and payments.
+            Use a payer mobile number as a primary key to inspect all linked
+            submissions and payments.
           </p>
         </div>
         <form
@@ -1357,22 +1526,24 @@ function PhoneHistory({
               </table>
             </div>
           ) : (
-            <p className="muted">No submissions recorded for this phone number yet.</p>
+            <p className="muted">
+              No submissions recorded for this phone number yet.
+            </p>
           )}
         </div>
       )}
     </section>
   );
 }
-export function PageLibrary({ base }: { base: string }) {
+export function PageLibrary({ base }) {
   const pages = useQuery({
     queryKey: [base, "payment-pages"],
     staleTime: 0,
-    queryFn: () => api<{ items: PageRow[] }>(base + "/payment-pages"),
+    queryFn: () => api(base + "/payment-pages"),
     refetchInterval: 10000,
   });
-  const [selectedToken, setSelectedToken] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<"responses" | "phone">("responses");
+  const [selectedToken, setSelectedToken] = useState(null);
+  const [viewMode, setViewMode] = useState("responses");
   const [lookupPhone, setLookupPhone] = useState("");
   const selected = pages.data?.items.find(
     (page) => page.token === selectedToken,
@@ -1380,23 +1551,7 @@ export function PageLibrary({ base }: { base: string }) {
   const responses = useQuery({
     queryKey: [base, "responses", selected?.id],
     staleTime: 0,
-    queryFn: () =>
-      api<{
-        items: {
-          id: string;
-          payment_id?: string;
-          evidence: string;
-          provider_reference?: string;
-          name: string;
-          email: string;
-          phone: string;
-          tracking_key: string;
-          state: string;
-          amount: number;
-          answers: Record<string, string>;
-          identifiers: Record<string, string>;
-        }[];
-      }>(base + "/payment-pages/" + selected?.id + "/responses"),
+    queryFn: () => api(base + "/payment-pages/" + selected?.id + "/responses"),
     enabled: !!selected && viewMode === "responses",
     refetchInterval: 10000,
   });
@@ -1404,22 +1559,7 @@ export function PageLibrary({ base }: { base: string }) {
     queryKey: [base, "phone-summary", selected?.id],
     staleTime: 0,
     queryFn: () =>
-      api<{
-        items: {
-          tracking_key: string;
-          phone: string;
-          latest_name: string;
-          latest_email: string;
-          responses: number;
-          paid: number;
-          pending: number;
-          failed: number;
-          collected: number;
-          latest_state: string;
-          latest_payment_id: string;
-          latest_at: string;
-        }[];
-      }>(base + "/payment-pages/" + selected?.id + "/phone-summary"),
+      api(base + "/payment-pages/" + selected?.id + "/phone-summary"),
     enabled: !!selected && viewMode === "phone",
     refetchInterval: 10000,
   });
@@ -1542,15 +1682,21 @@ export function PageLibrary({ base }: { base: string }) {
                           </td>
                           <td>
                             {row.latest_name}
-                            {row.latest_email && <small>{row.latest_email}</small>}
+                            {row.latest_email && (
+                              <small>{row.latest_email}</small>
+                            )}
                           </td>
                           <td>
                             {row.paid}/{row.responses} paid
-                            {row.pending > 0 && <small>{row.pending} pending</small>}
+                            {row.pending > 0 && (
+                              <small>{row.pending} pending</small>
+                            )}
                           </td>
                           <td>
                             <span className={"status " + row.latest_state}>
-                              {row.latest_state === "captured" ? "Paid" : row.latest_state}
+                              {row.latest_state === "captured"
+                                ? "Paid"
+                                : row.latest_state}
                             </span>
                           </td>
                           <td className="numeric">{money(row.collected)}</td>
@@ -1560,7 +1706,10 @@ export function PageLibrary({ base }: { base: string }) {
                                 type="button"
                                 onClick={() => {
                                   setLookupPhone(row.phone);
-                                  window.scrollTo({ top: 0, behavior: "smooth" });
+                                  window.scrollTo({
+                                    top: 0,
+                                    behavior: "smooth",
+                                  });
                                 }}
                               >
                                 View history
@@ -1608,7 +1757,10 @@ export function PageLibrary({ base }: { base: string }) {
                                   className="link-inline"
                                   onClick={() => {
                                     setLookupPhone(row.phone);
-                                    window.scrollTo({ top: 0, behavior: "smooth" });
+                                    window.scrollTo({
+                                      top: 0,
+                                      behavior: "smooth",
+                                    });
                                   }}
                                 >
                                   {row.phone}
@@ -1626,18 +1778,30 @@ export function PageLibrary({ base }: { base: string }) {
                           </td>
                           <td>
                             <small>Response {row.id.slice(0, 8)}</small>
-                            {Object.entries(row.answers).map(([label, value]) => (
-                              <div key={label}>
-                                <strong>{label}</strong> {value}
-                              </div>
-                            ))}
+                            {Object.entries(row.answers).map(
+                              ([label, value]) => (
+                                <div key={label}>
+                                  <strong>{label}</strong> {value}
+                                </div>
+                              ),
+                            )}
                           </td>
                           <td>
                             <span className={"status " + row.state}>
                               {row.state === "captured" ? "Paid" : row.state}
                             </span>
-                            {row.evidence === "upi_direct" ? <small>Direct UPI</small> : row.evidence === "razorpay_live" ? <small>Razorpay</small> : <small>Test payment</small>}
-                            {row.provider_reference && <small className="provider-reference">{row.provider_reference}</small>}
+                            {row.evidence === "upi_direct" ? (
+                              <small>Direct UPI</small>
+                            ) : row.evidence === "razorpay_live" ? (
+                              <small>Razorpay</small>
+                            ) : (
+                              <small>Test payment</small>
+                            )}
+                            {row.provider_reference && (
+                              <small className="provider-reference">
+                                {row.provider_reference}
+                              </small>
+                            )}
                           </td>
                           <td className="numeric">{money(row.amount)}</td>
                         </tr>
@@ -1658,42 +1822,28 @@ export function PageLibrary({ base }: { base: string }) {
     </div>
   );
 }
-export function PublicCheckout({ token }: { token: string }) {
+export function PublicCheckout({ token }) {
   const page = useQuery({
     queryKey: ["public-page", token],
-    queryFn: () => api<PublicPage>("/public/pages/" + token),
+    queryFn: () => api("/public/pages/" + token),
   });
   const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
-  const [bankReference, setBankReference] = useState<string | null>(null);
-  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [bankReference, setBankReference] = useState(null);
+  const [proofFile, setProofFile] = useState(null);
   const [editProof, setEditProof] = useState(false);
-  const [itemQuantities, setItemQuantities] = useState<Record<string, number>>({});
-  const [session, setSession] = useState<string | null>(() =>
+  const [itemQuantities, setItemQuantities] = useState({});
+  const [session, setSession] = useState(() =>
     sessionStorage.getItem("payment-session-" + token),
   );
   const status = useQuery({
     queryKey: ["payer-session", session],
-    queryFn: () =>
-      api<{
-        state: string;
-        amount: number;
-        reference: string;
-        provider_reference?: string;
-        upi_uri?: string;
-        upi_claim?: string;
-        upi_proof_received?: boolean;
-        definition: PublicPage;
-      }>("/public/sessions/" + session),
+    queryFn: () => api("/public/sessions/" + session),
     enabled: !!session,
     refetchInterval: session ? 5000 : false,
   });
   const submission = useMutation({
-    mutationFn: (body: unknown) =>
-      api<{ token: string }>(
-        "/public/pages/" + token + "/submit",
-        body,
-        operationKey,
-      ),
+    mutationFn: (body) =>
+      api("/public/pages/" + token + "/submit", body, operationKey),
     onSuccess: (result) => {
       sessionStorage.setItem("payment-session-" + token, result.token);
       setSession(result.token);
@@ -1706,12 +1856,14 @@ export function PublicCheckout({ token }: { token: string }) {
     },
   });
   const reportUpi = useMutation({
-    mutationFn: async (file: File) => {
-      if (file.size > 3 * 1024 * 1024) throw new Error("Choose an image under 3 MB.");
-      const dataUrl = await new Promise<string>((resolve, reject) => {
+    mutationFn: async (file) => {
+      if (file.size > 3 * 1024 * 1024)
+        throw new Error("Choose an image under 3 MB.");
+      const dataUrl = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error("Could not read the screenshot."));
+        reader.onerror = () =>
+          reject(new Error("Could not read the screenshot."));
         reader.readAsDataURL(file);
       });
       return api("/public/sessions/" + session + "/upi-proof", {
@@ -1739,7 +1891,8 @@ export function PublicCheckout({ token }: { token: string }) {
     setEditProof(false);
   }
   const hosted = useMutation({
-    mutationFn: () => api<{ url: string }>("/public/sessions/" + session + "/hosted-checkout", {}),
+    mutationFn: () =>
+      api("/public/sessions/" + session + "/hosted-checkout", {}),
   });
   if (page.isPending || (session && status.isPending))
     return <main className="loading">Loading payment details…</main>;
@@ -1750,20 +1903,26 @@ export function PublicCheckout({ token }: { token: string }) {
       </main>
     );
   const data = status.data?.definition ?? page.data;
-  const isHosted = data.mode === "razorpay_test" || data.mode === "razorpay_live";
+  const isHosted =
+    data.mode === "razorpay_test" || data.mode === "razorpay_live";
   const isDirect = data.mode === "upi_direct";
   const isLive = data.mode === "razorpay_live" || isDirect;
-  const hasCustomizableItems = !session && data.items.some((entry) => entry.optional || entry.payer_adjustable_quantity);
+  const hasCustomizableItems =
+    !session &&
+    data.items.some(
+      (entry) => entry.optional || entry.payer_adjustable_quantity,
+    );
   const resolvedQuantities = hasCustomizableItems
     ? Object.fromEntries(
         data.items.map((entry, index) => [
           String(index),
-          itemQuantities[String(index)] ?? (entry.optional ? 0 : entry.quantity),
+          itemQuantities[String(index)] ??
+            (entry.optional ? 0 : entry.quantity),
         ]),
       )
     : undefined;
   const liveBill = computeBill(data, resolvedQuantities);
-  const accentStyle = { "--brand-accent": data.accent_color || "#176b57" } as CSSProperties;
+  const accentStyle = { "--brand-accent": data.accent_color || "#176b57" };
   return (
     <main className="public-payment" style={accentStyle}>
       <div className="public-brand">
@@ -1781,9 +1940,12 @@ export function PublicCheckout({ token }: { token: string }) {
             <div className="payer-item-controls">
               <strong>Customize your selection</strong>
               {data.items.map((entry, index) => {
-                if (!entry.optional && !entry.payer_adjustable_quantity) return null;
+                if (!entry.optional && !entry.payer_adjustable_quantity)
+                  return null;
                 const key = String(index);
-                const qty = resolvedQuantities?.[key] ?? (entry.optional ? 0 : entry.quantity);
+                const qty =
+                  resolvedQuantities?.[key] ??
+                  (entry.optional ? 0 : entry.quantity);
                 return (
                   <div className="payer-item-option" key={key}>
                     {entry.optional ? (
@@ -1803,25 +1965,37 @@ export function PublicCheckout({ token }: { token: string }) {
                         </span>
                       </label>
                     ) : (
-                      <span>{entry.name} ({money(entry.unit_price)} each)</span>
+                      <span>
+                        {entry.name} ({money(entry.unit_price)} each)
+                      </span>
                     )}
-                    {entry.payer_adjustable_quantity && (!entry.optional || qty > 0) && (
-                      <label className="qty-picker">
-                        Qty
-                        <input
-                          type="number"
-                          min={entry.optional ? 0 : 1}
-                          max={entry.max_quantity ?? 10}
-                          value={qty}
-                          onChange={(event) => {
-                            const max = entry.max_quantity ?? 10;
-                            const min = entry.optional ? 0 : 1;
-                            const next = Math.max(min, Math.min(max, Number(event.target.value) || min));
-                            setItemQuantities((prev) => ({ ...prev, [key]: next }));
-                          }}
-                        />
-                      </label>
-                    )}
+                    {entry.payer_adjustable_quantity &&
+                      (!entry.optional || qty > 0) && (
+                        <label className="qty-picker">
+                          Qty
+                          <input
+                            type="number"
+                            min={entry.optional ? 0 : 1}
+                            max={entry.max_quantity ?? 10}
+                            value={qty}
+                            onChange={(event) => {
+                              const max = entry.max_quantity ?? 10;
+                              const min = entry.optional ? 0 : 1;
+                              const next = Math.max(
+                                min,
+                                Math.min(
+                                  max,
+                                  Number(event.target.value) || min,
+                                ),
+                              );
+                              setItemQuantities((prev) => ({
+                                ...prev,
+                                [key]: next,
+                              }));
+                            }}
+                          />
+                        </label>
+                      )}
                   </div>
                 );
               })}
@@ -1842,8 +2016,16 @@ export function PublicCheckout({ token }: { token: string }) {
           {status.data?.state === "captured" ? (
             <div className="payment-complete">
               <CheckCircle2 size={48} />
-              <h2>{(isLive && data.success_heading === "Test payment complete" ? "Payment confirmed" : data.success_heading) || (isLive ? "Payment confirmed" : "Test payment complete")}</h2>
-              <p>{data.success_message || "Your response and payment record have been saved."}</p>
+              <h2>
+                {(isLive && data.success_heading === "Test payment complete"
+                  ? "Payment confirmed"
+                  : data.success_heading) ||
+                  (isLive ? "Payment confirmed" : "Test payment complete")}
+              </h2>
+              <p>
+                {data.success_message ||
+                  "Your response and payment record have been saved."}
+              </p>
               <strong className="paid-amount">
                 {money(status.data.amount)}
               </strong>
@@ -1856,79 +2038,172 @@ export function PublicCheckout({ token }: { token: string }) {
               </a>
               <div className="payment-proof">
                 <span>Payment reference</span>
-                <strong>{status.data.provider_reference || status.data.reference}</strong>
+                <strong>
+                  {status.data.provider_reference || status.data.reference}
+                </strong>
               </div>
               {data.audience !== "customer" && (
-                <button
-                  onClick={startAnotherResponse}
-                >
+                <button onClick={startAnotherResponse}>
                   Submit another response
                 </button>
               )}
               <p className="muted">
-                {isDirect ? "Bank receipt confirmed by the merchant." : isLive ? "Payment verified by Razorpay." : "Test transaction · No funds were transferred."}
+                {isDirect
+                  ? "Bank receipt confirmed by the merchant."
+                  : isLive
+                    ? "Payment verified by Razorpay."
+                    : "Test transaction · No funds were transferred."}
               </p>
             </div>
           ) : session && isDirect ? (
             <div className="hosted-checkout">
               <span className="checkout-step">UPI PAYMENT</span>
-              <h2>{status.data?.upi_proof_received ? "Payment proof received" : "Scan to pay"}</h2>
-              <p>{status.data?.upi_proof_received
-                ? "Your reference and screenshot are available to the merchant for review."
-                : "Scan the QR or open a UPI app. After paying, send the reference and screenshot."}</p>
+              <h2>
+                {status.data?.upi_proof_received
+                  ? "Payment proof received"
+                  : "Scan to pay"}
+              </h2>
+              <p>
+                {status.data?.upi_proof_received
+                  ? "Your reference and screenshot are available to the merchant for review."
+                  : "Scan the QR or open a UPI app. After paying, send the reference and screenshot."}
+              </p>
               <div className="payment-proof">
                 <span>Bill amount</span>
                 <strong>{money(status.data?.amount ?? liveBill.total)}</strong>
                 <span>{data.upi_id}</span>
               </div>
-              {!status.data?.upi_claim && status.data?.upi_uri && <>
-                <img className="upi-qr" width="220" height="220" alt="Scan this QR with your UPI app" src={"/api/v1/public/sessions/" + session + "/upi-qr.svg"} />
-                <a className="primary button-link wide" href={status.data.upi_uri}>Open UPI app</a>
-              </>}
+              {!status.data?.upi_claim && status.data?.upi_uri && (
+                <>
+                  <img
+                    className="upi-qr"
+                    width="220"
+                    height="220"
+                    alt="Scan this QR with your UPI app"
+                    src={"/api/v1/public/sessions/" + session + "/upi-qr.svg"}
+                  />
+                  <a
+                    className="primary button-link wide"
+                    href={status.data.upi_uri}
+                  >
+                    Open UPI app
+                  </a>
+                </>
+              )}
               <ErrorNotice error={status.error || reportUpi.error} />
               {status.data?.upi_proof_received && !editProof ? (
                 <>
-                  <p>Reference submitted: <strong>{status.data.upi_claim}</strong></p>
-                  <button type="button" onClick={() => setEditProof(true)}>Replace proof</button>
-                  {data.audience !== "customer" && <button type="button" onClick={startAnotherResponse}>Submit another response</button>}
-                </>
-              ) : status.data && (
-                <form onSubmit={(event) => {
-                  event.preventDefault();
-                  if (proofFile) reportUpi.mutate(proofFile);
-                }}>
-                  <label>
-                    UPI reference after payment
-                    <input value={bankReference ?? status.data.upi_claim ?? ""}
-                      onChange={(event) => setBankReference(event.target.value)} inputMode="numeric"
-                      pattern="[0-9]{12}" maxLength={12} placeholder="12-digit UTR or RRN" required />
-                  </label>
-                  <label>
-                    Payment screenshot
-                    <input type="file" accept="image/png,image/jpeg,image/webp" required
-                      onChange={(event) => setProofFile(event.target.files?.[0] ?? null)} />
-                  </label>
-                  <p className="muted proof-hint">PNG, JPG, or WebP up to 3 MB. Crop out unrelated account details.</p>
-                  <button className="primary wide" disabled={reportUpi.isPending}>
-                    {reportUpi.isPending ? "Uploading proof…" : "Submit payment proof"}
+                  <p>
+                    Reference submitted:{" "}
+                    <strong>{status.data.upi_claim}</strong>
+                  </p>
+                  <button type="button" onClick={() => setEditProof(true)}>
+                    Replace proof
                   </button>
-                </form>
+                  {data.audience !== "customer" && (
+                    <button type="button" onClick={startAnotherResponse}>
+                      Submit another response
+                    </button>
+                  )}
+                </>
+              ) : (
+                status.data && (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      if (proofFile) reportUpi.mutate(proofFile);
+                    }}
+                  >
+                    <label>
+                      UPI reference after payment
+                      <input
+                        value={bankReference ?? status.data.upi_claim ?? ""}
+                        onChange={(event) =>
+                          setBankReference(event.target.value)
+                        }
+                        inputMode="numeric"
+                        pattern="[0-9]{12}"
+                        maxLength={12}
+                        placeholder="12-digit UTR or RRN"
+                        required
+                      />
+                    </label>
+                    <label>
+                      Payment screenshot
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        required
+                        onChange={(event) =>
+                          setProofFile(event.target.files?.[0] ?? null)
+                        }
+                      />
+                    </label>
+                    <p className="muted proof-hint">
+                      PNG, JPG, or WebP up to 3 MB. Crop out unrelated account
+                      details.
+                    </p>
+                    <button
+                      className="primary wide"
+                      disabled={reportUpi.isPending}
+                    >
+                      {reportUpi.isPending
+                        ? "Uploading proof…"
+                        : "Submit payment proof"}
+                    </button>
+                  </form>
+                )
               )}
             </div>
           ) : session && isHosted ? (
             <div className="hosted-checkout">
-              <span className="checkout-step">{isLive ? "SECURE CHECKOUT" : "RAZORPAY TEST CHECKOUT"}</span>
-              <h2>{hosted.data ? "Awaiting payment confirmation" : "Review and pay"}</h2>
-              <p>{hosted.data ? "Finish checkout in Razorpay, then return here. Your receipt will appear once Razorpay confirms payment." : "Razorpay handles your payment securely. Your receipt will be available here after confirmation."}</p>
+              <span className="checkout-step">
+                {isLive ? "SECURE CHECKOUT" : "RAZORPAY TEST CHECKOUT"}
+              </span>
+              <h2>
+                {hosted.data
+                  ? "Awaiting payment confirmation"
+                  : "Review and pay"}
+              </h2>
+              <p>
+                {hosted.data
+                  ? "Finish checkout in Razorpay, then return here. Your receipt will appear once Razorpay confirms payment."
+                  : "Razorpay handles your payment securely. Your receipt will be available here after confirmation."}
+              </p>
               <div className="payment-proof">
                 <span>Amount due</span>
                 <strong>{money(status.data?.amount ?? liveBill.total)}</strong>
               </div>
               <ErrorNotice error={status.error || hosted.error} />
-              {hosted.data ? <>
-                <a className="primary button-link wide" href={hosted.data.url} target="_blank" rel="noopener noreferrer">Open Razorpay checkout <ExternalLink size={16} /></a>
-                <button className="wide" onClick={() => void status.refetch()} disabled={status.isFetching}>Check payment status</button>
-              </> : <button className="primary wide" onClick={() => hosted.mutate()} disabled={hosted.isPending || !status.data}>{hosted.isPending ? "Preparing checkout…" : "Continue to Razorpay"}</button>}
+              {hosted.data ? (
+                <>
+                  <a
+                    className="primary button-link wide"
+                    href={hosted.data.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Open Razorpay checkout <ExternalLink size={16} />
+                  </a>
+                  <button
+                    className="wide"
+                    onClick={() => void status.refetch()}
+                    disabled={status.isFetching}
+                  >
+                    Check payment status
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="primary wide"
+                  onClick={() => hosted.mutate()}
+                  disabled={hosted.isPending || !status.data}
+                >
+                  {hosted.isPending
+                    ? "Preparing checkout…"
+                    : "Continue to Razorpay"}
+                </button>
+              )}
             </div>
           ) : session ? (
             <>
@@ -1956,7 +2231,8 @@ export function PublicCheckout({ token }: { token: string }) {
               >
                 {pay.isPending
                   ? "Confirming payment…"
-                  : "Complete test payment · " + money(status.data?.amount ?? liveBill.total)}
+                  : "Complete test payment · " +
+                    money(status.data?.amount ?? liveBill.total)}
               </button>
             </>
           ) : (
@@ -1969,12 +2245,14 @@ export function PublicCheckout({ token }: { token: string }) {
                   event.preventDefault();
                   const values = new FormData(event.currentTarget);
                   const answers = Object.fromEntries(
-                    data.questions.filter(question => question.kind !== "section").map((question) => [
-                      question.id,
-                      question.kind === "checkboxes"
-                        ? values.getAll(question.id).map(String).join("\n")
-                        : String(values.get(question.id) ?? ""),
-                    ]),
+                    data.questions
+                      .filter((question) => question.kind !== "section")
+                      .map((question) => [
+                        question.id,
+                        question.kind === "checkboxes"
+                          ? values.getAll(question.id).map(String).join("\n")
+                          : String(values.get(question.id) ?? ""),
+                      ]),
                   );
                   submission.mutate({
                     page_version: data.page_version,
@@ -1982,7 +2260,9 @@ export function PublicCheckout({ token }: { token: string }) {
                     email: String(values.get("email") ?? ""),
                     phone: values.get("phone") ?? "",
                     answers,
-                    ...(resolvedQuantities ? { item_quantities: resolvedQuantities } : {}),
+                    ...(resolvedQuantities
+                      ? { item_quantities: resolvedQuantities }
+                      : {}),
                   });
                 }}
               >
@@ -1999,7 +2279,8 @@ export function PublicCheckout({ token }: { token: string }) {
                   />
                 </label>
                 <label>
-                  Email address{data.require_email === false ? " (optional)" : ""}
+                  Email address
+                  {data.require_email === false ? " (optional)" : ""}
                   <input
                     name="email"
                     type="email"
@@ -2009,89 +2290,160 @@ export function PublicCheckout({ token }: { token: string }) {
                     autoComplete="email"
                   />
                 </label>
-                {data.collect_phone && <label>Phone number{data.tracking_field === "phone" ? " *" : ""}<input aria-label="Phone number" name="phone" type="tel" required maxLength={40} autoComplete="tel" placeholder="9876543210 or +country code"/><small>10-digit Indian mobile, or include the international country code.</small></label>}
-                {data.questions.map((question) => question.kind === "section" ? <section className="form-content" key={question.id}><h3>{question.label}</h3><p>{question.help_text}</p></section> : question.kind === "radio" && question.editable !== false ? <fieldset className="choice-field" key={question.id}><legend>{question.label}{question.required ? " *" : ""}</legend>{question.help_text && <p>{question.help_text}</p>}{question.options.map(option => <label className="checkbox-label" key={option}><input name={question.id} type="radio" value={option} defaultChecked={question.default_value === option} required={question.required}/>{option}</label>)}</fieldset> : question.kind === "checkboxes" && question.editable !== false ? <fieldset className="choice-field" key={question.id}><legend>{question.label}{question.required ? " *" : ""}</legend>{question.help_text && <p>{question.help_text}</p>}{question.options.map(option => <label className="checkbox-label" key={option}><input name={question.id} type="checkbox" value={option} defaultChecked={(question.default_value ?? "").split("\n").includes(option)}/>{option}</label>)}</fieldset> : (
-                  <label
-                    key={question.id}
-                    className={
-                      question.kind === "consent" ? "checkbox-label" : ""
-                    }
-                  >
-                    {question.help_text && <small className="field-help">{question.help_text}</small>}
-                    {question.kind === "consent" ? (
-                      <>
-                        <input
-                          name={question.id}
-                          type="checkbox"
-                          value="yes"
-                          required={question.required}
-                        />
-                        {question.label}
-                      </>
-                    ) : (
-                      <>
+                {data.collect_phone && (
+                  <label>
+                    Phone number{data.tracking_field === "phone" ? " *" : ""}
+                    <input
+                      aria-label="Phone number"
+                      name="phone"
+                      type="tel"
+                      required
+                      maxLength={40}
+                      autoComplete="tel"
+                      placeholder="9876543210 or +country code"
+                    />
+                    <small>
+                      10-digit Indian mobile, or include the international
+                      country code.
+                    </small>
+                  </label>
+                )}
+                {data.questions.map((question) =>
+                  question.kind === "section" ? (
+                    <section className="form-content" key={question.id}>
+                      <h3>{question.label}</h3>
+                      <p>{question.help_text}</p>
+                    </section>
+                  ) : question.kind === "radio" &&
+                    question.editable !== false ? (
+                    <fieldset className="choice-field" key={question.id}>
+                      <legend>
                         {question.label}
                         {question.required ? " *" : ""}
-                        {question.editable === false ? (
-                          <>
+                      </legend>
+                      {question.help_text && <p>{question.help_text}</p>}
+                      {question.options.map((option) => (
+                        <label className="checkbox-label" key={option}>
+                          <input
+                            name={question.id}
+                            type="radio"
+                            value={option}
+                            defaultChecked={question.default_value === option}
+                            required={question.required}
+                          />
+                          {option}
+                        </label>
+                      ))}
+                    </fieldset>
+                  ) : question.kind === "checkboxes" &&
+                    question.editable !== false ? (
+                    <fieldset className="choice-field" key={question.id}>
+                      <legend>
+                        {question.label}
+                        {question.required ? " *" : ""}
+                      </legend>
+                      {question.help_text && <p>{question.help_text}</p>}
+                      {question.options.map((option) => (
+                        <label className="checkbox-label" key={option}>
+                          <input
+                            name={question.id}
+                            type="checkbox"
+                            value={option}
+                            defaultChecked={(question.default_value ?? "")
+                              .split("\n")
+                              .includes(option)}
+                          />
+                          {option}
+                        </label>
+                      ))}
+                    </fieldset>
+                  ) : (
+                    <label
+                      key={question.id}
+                      className={
+                        question.kind === "consent" ? "checkbox-label" : ""
+                      }
+                    >
+                      {question.help_text && (
+                        <small className="field-help">
+                          {question.help_text}
+                        </small>
+                      )}
+                      {question.kind === "consent" ? (
+                        <>
+                          <input
+                            name={question.id}
+                            type="checkbox"
+                            value="yes"
+                            required={question.required}
+                          />
+                          {question.label}
+                        </>
+                      ) : (
+                        <>
+                          {question.label}
+                          {question.required ? " *" : ""}
+                          {question.editable === false ? (
+                            <>
+                              <input
+                                aria-label={question.label}
+                                name={question.id}
+                                value={question.default_value ?? ""}
+                                readOnly
+                              />
+                              <small>Set by the business</small>
+                            </>
+                          ) : question.kind === "textarea" ? (
+                            <textarea
+                              aria-label={question.label}
+                              name={question.id}
+                              placeholder={question.placeholder}
+                              defaultValue={question.default_value ?? ""}
+                              required={question.required}
+                              maxLength={2000}
+                            />
+                          ) : question.kind === "select" ? (
+                            <select
+                              aria-label={question.label}
+                              name={question.id}
+                              defaultValue={question.default_value ?? ""}
+                              required={question.required}
+                            >
+                              <option value="">
+                                {question.placeholder || "Select an option"}
+                              </option>
+                              {question.options.map((option) => (
+                                <option key={option}>{option}</option>
+                              ))}
+                            </select>
+                          ) : (
                             <input
                               aria-label={question.label}
-                            name={question.id}
-                              value={question.default_value ?? ""}
-                              readOnly
+                              name={question.id}
+                              placeholder={question.placeholder}
+                              defaultValue={question.default_value ?? ""}
+                              type={
+                                question.kind === "email"
+                                  ? "email"
+                                  : question.kind === "phone"
+                                    ? "tel"
+                                    : question.kind === "date"
+                                      ? "date"
+                                      : question.kind === "url"
+                                        ? "url"
+                                        : question.kind === "number"
+                                          ? "number"
+                                          : "text"
+                              }
+                              required={question.required}
+                              maxLength={2000}
                             />
-                            <small>Set by the business</small>
-                          </>
-                        ) : question.kind === "textarea" ? (
-                          <textarea
-                            aria-label={question.label}
-                            name={question.id}
-                            placeholder={question.placeholder}
-                            defaultValue={question.default_value ?? ""}
-                            required={question.required}
-                            maxLength={2000}
-                          />
-                        ) : question.kind === "select" ? (
-                          <select
-                            aria-label={question.label}
-                            name={question.id}
-                            defaultValue={question.default_value ?? ""}
-                            required={question.required}
-                          >
-                            <option value="">
-                              {question.placeholder || "Select an option"}
-                            </option>
-                            {question.options.map((option) => (
-                              <option key={option}>{option}</option>
-                            ))}
-                          </select>
-                        ) : (
-                          <input
-                            aria-label={question.label}
-                            name={question.id}
-                            placeholder={question.placeholder}
-                            defaultValue={question.default_value ?? ""}
-                            type={
-                              question.kind === "email"
-                                ? "email"
-                                : question.kind === "phone"
-                                  ? "tel"
-                                  : question.kind === "date"
-                                    ? "date"
-                                    : question.kind === "url"
-                                      ? "url"
-                                      : question.kind === "number"
-                                        ? "number"
-                                        : "text"
-                            }
-                            required={question.required}
-                            maxLength={2000}
-                          />
-                        )}
-                      </>
-                    )}
-                  </label>
-                ))}
+                          )}
+                        </>
+                      )}
+                    </label>
+                  ),
+                )}
                 <ErrorNotice error={submission.error} />
                 <button
                   className="primary wide"
@@ -2102,7 +2454,11 @@ export function PublicCheckout({ token }: { token: string }) {
                     : `${data.cta_label || "Continue to payment"} · ${money(liveBill.total)}`}
                 </button>
                 <p className="checkout-foot">
-                  {isDirect ? "Pay with UPI · Submit payment proof" : isLive ? "Secure checkout by Razorpay · PDF receipt after confirmation" : "Test checkout · PDF receipt after confirmation"}
+                  {isDirect
+                    ? "Pay with UPI · Submit payment proof"
+                    : isLive
+                      ? "Secure checkout by Razorpay · PDF receipt after confirmation"
+                      : "Test checkout · PDF receipt after confirmation"}
                 </p>
               </form>
             </>

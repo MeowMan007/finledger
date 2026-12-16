@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
+  Link,
   NavLink,
   useLocation,
   useNavigate,
@@ -17,9 +18,9 @@ import {
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   FileText,
+  House,
   LayoutDashboard,
   ArrowDownLeft,
-  ArrowUpRight,
   Users,
   Package,
   BookOpen,
@@ -33,7 +34,6 @@ import {
   Menu,
   LogOut,
   Sun,
-  Moon,
   ShieldCheck,
   CircleHelp,
   ArrowRightLeft,
@@ -50,16 +50,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import {
-  api,
-  setCsrf,
-  money,
-  toPaise,
-  type Me,
-  type Collection,
-  type Overview,
-  type RecordRow,
-} from "./api";
+import { api, setCsrf, money, toPaise } from "./api";
 import "./styles.css";
 import {
   Builder,
@@ -68,7 +59,7 @@ import {
   PublicCheckout,
 } from "./collections";
 import "./workspace-design.css";
-
+import "./operations-design.css";
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 10000 } },
 });
@@ -76,6 +67,7 @@ const navigation = [
   {
     group: "WORKSPACE",
     items: [
+      { path: "", label: "Home", icon: House },
       { path: "overview", label: "Overview", icon: LayoutDashboard },
       { path: "activity", label: "Activity", icon: Activity },
     ],
@@ -106,18 +98,57 @@ function Brand() {
     </div>
   );
 }
-function ErrorMessage({ error }: { error: unknown }) {
+function WorkspaceHome({
+  organization,
+  writable,
+  base,
+  days,
+  setDays,
+  select,
+}) {
+  return (
+    <div className="workspace-home">
+      <header className="dashboard-heading">
+        <div>
+          <h1>{organization || "Your workspace"}</h1>
+          <p>Track collections, transactions, and payment proof.</p>
+        </div>
+        <nav
+          className="dashboard-shortcuts"
+          aria-label="Choose a workspace destination"
+        >
+          <Link className="button-link" to="/payment-pages">
+            Payment forms
+          </Link>
+          <Link className="button-link" to="/payments">
+            Payments
+          </Link>
+          <Link className="button-link" to="/overview">
+            Overview
+          </Link>
+          {writable && (
+            <Link className="primary button-link" to="/payments/new">
+              <Plus size={16} /> Create form
+            </Link>
+          )}
+        </nav>
+      </header>
+      <Dashboard base={base} days={days} setDays={setDays} select={select} />
+    </div>
+  );
+}
+function ErrorMessage({ error }) {
   return error ? (
     <p className="error" role="alert">
       {error instanceof Error ? error.message : "Something went wrong"}
     </p>
   ) : null;
 }
-function Auth({ onDone }: { onDone: () => void }) {
+function Auth({ onDone }) {
   const [register, setRegister] = useState(false);
   const mutation = useMutation({
-    mutationFn: (data: Record<string, string>) =>
-      api<{ csrf: string }>("/auth/" + (register ? "register" : "login"), data),
+    mutationFn: (data) =>
+      api("/auth/" + (register ? "register" : "login"), data),
     onSuccess: (data) => {
       setCsrf(data.csrf);
       onDone();
@@ -129,17 +160,31 @@ function Auth({ onDone }: { onDone: () => void }) {
         <Brand />
         <div className="auth-intro">
           <h1>A workspace for getting paid.</h1>
-          <p>Create a payment form, share it with your customers, and track each payment through confirmation.</p>
+          <p>
+            Create a payment form, share it with your customers, and track each
+            payment through confirmation.
+          </p>
           <div className="auth-features">
-            <div><FileText size={21} /><span>Shareable payment forms</span></div>
-            <div><ArrowRightLeft size={21} /><span>UPI and hosted checkout</span></div>
-            <div><BookOpen size={21} /><span>Payment history and receipts</span></div>
+            <div>
+              <FileText size={21} />
+              <span>Shareable payment forms</span>
+            </div>
+            <div>
+              <ArrowRightLeft size={21} />
+              <span>UPI and hosted checkout</span>
+            </div>
+            <div>
+              <BookOpen size={21} />
+              <span>Payment history and receipts</span>
+            </div>
           </div>
         </div>
       </section>
       <section className="auth-form">
         <div>
-          <div className="auth-mobile-brand"><Brand /></div>
+          <div className="auth-mobile-brand">
+            <Brand />
+          </div>
           <h2>{register ? "Start your workspace" : "Welcome back"}</h2>
           <p className="muted">
             {register
@@ -150,10 +195,7 @@ function Auth({ onDone }: { onDone: () => void }) {
             onSubmit={(event) => {
               event.preventDefault();
               mutation.mutate(
-                Object.fromEntries(new FormData(event.currentTarget)) as Record<
-                  string,
-                  string
-                >,
+                Object.fromEntries(new FormData(event.currentTarget)),
               );
             }}
           >
@@ -216,23 +258,12 @@ function Auth({ onDone }: { onDone: () => void }) {
               ? "Already have an account? Sign in"
               : "New to FinLedger? Create an account"}
           </button>
-
         </div>
       </section>
     </main>
   );
 }
-function Modal({
-  open,
-  close,
-  title,
-  children,
-}: {
-  open: boolean;
-  close: () => void;
-  title: string;
-  children: React.ReactNode;
-}) {
+function Modal({ open, close, title, children, drawer = false }) {
   return (
     <Dialog.Root
       open={open}
@@ -242,7 +273,10 @@ function Modal({
     >
       <Dialog.Portal>
         <Dialog.Overlay className="overlay" />
-        <Dialog.Content className="modal" aria-describedby={undefined}>
+        <Dialog.Content
+          className={drawer ? "modal payment-drawer" : "modal"}
+          aria-describedby={undefined}
+        >
           <header>
             <Dialog.Title>{title}</Dialog.Title>
             <Dialog.Close className="icon-button" aria-label="Close">
@@ -255,26 +289,16 @@ function Modal({
     </Dialog.Root>
   );
 }
-function RecordForm({
-  kind,
-  base,
-  close,
-  refresh,
-}: {
-  kind: string;
-  base: string;
-  close: () => void;
-  refresh: () => void;
-}) {
+function RecordForm({ kind, base, close, refresh }) {
   const [operationKey] = useState(() => crypto.randomUUID());
   const customers = useQuery({
     queryKey: [base, "customer-picker"],
-    queryFn: () => api<Collection>(base + "/customers?size=100"),
+    queryFn: () => api(base + "/customers?size=100"),
     enabled: kind === "payments",
   });
   const mutation = useMutation({
-    mutationFn: (values: Record<string, string>) => {
-      const body: Record<string, unknown> = { ...values };
+    mutationFn: (values) => {
+      const body = { ...values };
       if ("amount" in values) body.amount = toPaise(values.amount);
       return api(base + "/" + kind, body, operationKey);
     },
@@ -287,12 +311,7 @@ function RecordForm({
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        mutation.mutate(
-          Object.fromEntries(new FormData(event.currentTarget)) as Record<
-            string,
-            string
-          >,
-        );
+        mutation.mutate(Object.fromEntries(new FormData(event.currentTarget)));
       }}
     >
       {kind === "customers" && (
@@ -386,8 +405,9 @@ function RecordForm({
     </form>
   );
 }
-function Status({ state }: { state?: string }) {
-  if (state === "proof") return <span className="status pending">Proof received</span>;
+function Status({ state }) {
+  if (state === "proof")
+    return <span className="status pending">Proof received</span>;
   return (
     <span className={"status " + state}>
       {state === "captured" ? (
@@ -399,15 +419,7 @@ function Status({ state }: { state?: string }) {
     </span>
   );
 }
-function FinancialTable({
-  rows,
-  kind,
-  select,
-}: {
-  rows: RecordRow[];
-  kind: string;
-  select: (row: RecordRow) => void;
-}) {
+function FinancialTable({ rows, kind, select }) {
   return (
     <div className="table-wrap">
       <table>
@@ -463,16 +475,29 @@ function FinancialTable({
                       <span>
                         <strong>{row.description}</strong>
                         <small>
-                          {row.id.slice(0, 8).toUpperCase()} · {row.evidence === "upi_direct" ? "Direct UPI" : row.evidence === "razorpay_live" ? "Razorpay" : "Test payment"}
+                          {row.id.slice(0, 8).toUpperCase()} ·{" "}
+                          {row.evidence === "upi_direct"
+                            ? "Direct UPI"
+                            : row.evidence === "razorpay_live"
+                              ? "Razorpay"
+                              : "Test payment"}
                         </small>
                       </span>
                     </button>
                   </td>
                   <td className="capitalize">
-                    {row.method?.replace("_", " ")}
+                    {row.method === "upi"
+                      ? "UPI"
+                      : row.method?.replace("_", " ")}
                   </td>
                   <td>
-                    <Status state={row.upi_proof_received && row.state === "pending" ? "proof" : row.state} />
+                    <Status
+                      state={
+                        row.upi_proof_received && row.state === "pending"
+                          ? "proof"
+                          : row.state
+                      }
+                    />
                   </td>
                   <td>
                     {new Date(row.created_at).toLocaleDateString("en-IN", {
@@ -535,25 +560,17 @@ function FinancialTable({
     </div>
   );
 }
-function Dashboard({
-  base,
-  days,
-  select,
-}: {
-  base: string;
-  days: number;
-  select: (row: RecordRow) => void;
-}) {
+function Dashboard({ base, days, setDays, select }) {
   const [source, setSource] = useState("live");
   const summary = useQuery({
     queryKey: [base, "overview", days, source],
     staleTime: 0,
-    queryFn: () => api<Overview>(base + "/overview?days=" + days + "&source=" + source),
+    queryFn: () => api(base + "/overview?days=" + days + "&source=" + source),
   });
   const recent = useQuery({
     queryKey: [base, "recent", source],
     staleTime: 0,
-    queryFn: () => api<Collection>(base + "/payments?size=5&source=" + source),
+    queryFn: () => api(base + "/payments?size=5&source=" + source),
   });
   if (summary.isPending)
     return (
@@ -562,16 +579,35 @@ function Dashboard({
       </div>
     );
   if (summary.error) return <ErrorMessage error={summary.error} />;
-  const data = summary.data!;
+  const data = summary.data;
   return (
     <>
-      <label className="finance-source">
-        Payment data
-        <select value={source} onChange={(event) => setSource(event.target.value)}>
-          <option value="live">Live payments</option>
-          <option value="test">Test payments</option>
-        </select>
-      </label>
+      <div className="report-tools">
+        <h2>Payment performance</h2>
+        <label className="report-field">
+          Period
+          <select
+            aria-label="Reporting period"
+            value={days}
+            onChange={(event) => setDays(Number(event.target.value))}
+          >
+            <option value={7}>Last 7 days</option>
+            <option value={30}>Last 30 days</option>
+            <option value={90}>Last 90 days</option>
+            <option value={365}>Last year</option>
+          </select>
+        </label>
+        <label className="report-field">
+          Payment data
+          <select
+            value={source}
+            onChange={(event) => setSource(event.target.value)}
+          >
+            <option value="live">Live payments</option>
+            <option value="test">Test payments</option>
+          </select>
+        </label>
+      </div>
       <div className="metrics">
         {[
           {
@@ -581,9 +617,9 @@ function Dashboard({
             icon: ArrowDownLeft,
           },
           {
-            label: "Pending collections",
+            label: "Unconfirmed payments",
             value: money(data.pending),
-            note: "Awaiting payment outcome",
+            note: "Pending, including submitted proof",
             icon: Clock3,
           },
           {
@@ -593,21 +629,26 @@ function Dashboard({
             icon: CreditCard,
           },
           {
-            label: "Payment success rate",
-            value: data.count
-              ? ((data.captured_count / data.count) * 100).toFixed(1) + "%"
-              : "—",
-            note: "Captured / all payment attempts",
-            icon: ShieldCheck,
+            label: "Proof to review",
+            value: String(data.proof_count ?? 0),
+            note: "Pending payments with a screenshot",
+            icon: FileText,
+            to: "/payments?status=proof&source=" + source,
           },
         ].map((metric) => (
           <section className="metric" key={metric.label}>
-            <div>
+            <div className="metric-label">
               {metric.label}
               <metric.icon size={17} />
             </div>
             <h2>{metric.value}</h2>
-            <small>{metric.note}</small>
+            <small>
+              {metric.to ? (
+                <Link to={metric.to}>{metric.note}</Link>
+              ) : (
+                metric.note
+              )}
+            </small>
           </section>
         ))}
       </div>
@@ -633,26 +674,6 @@ function Dashboard({
                   data={data.daily}
                   margin={{ top: 16, right: 16, bottom: 0, left: 0 }}
                 >
-                  <defs>
-                    <linearGradient
-                      id="collection-fill"
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
-                      <stop
-                        offset="0%"
-                        stopColor="#176b57"
-                        stopOpacity={0.16}
-                      />
-                      <stop
-                        offset="100%"
-                        stopColor="#176b57"
-                        stopOpacity={0.01}
-                      />
-                    </linearGradient>
-                  </defs>
                   <CartesianGrid
                     vertical={false}
                     strokeDasharray="3 4"
@@ -678,7 +699,7 @@ function Dashboard({
                     tick={{ fontSize: 12, fill: "#75808b" }}
                   />
                   <Tooltip
-                    formatter={(value: number) => money(value)}
+                    formatter={(value) => money(value)}
                     contentStyle={{
                       background: "var(--surface)",
                       border: "1px solid var(--border)",
@@ -688,18 +709,16 @@ function Dashboard({
                   <Area
                     type="monotone"
                     dataKey="amount"
-                    stroke="#23846c"
+                    stroke="var(--data-green)"
                     strokeWidth={2.5}
-                    fill="url(#collection-fill)"
+                    fill="var(--data-fill)"
                     isAnimationActive={false}
                   />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
           ) : (
-            <div className="empty">
-              Confirmed payments will appear here.
-            </div>
+            <div className="empty">Confirmed payments will appear here.</div>
           )}
           <details className="chart-data">
             <summary>View chart data</summary>
@@ -732,8 +751,8 @@ function Dashboard({
                 key={method.method}
                 style={{
                   width: (method.amount / data.captured) * 100 + "%",
-                  background: ["#176b57", "#73aa96", "#b8d5c9", "#dbe9e2"][
-                    index
+                  background: ["#24624b", "#d6a82c", "#8c7135", "#8aa99a"][
+                    index % 4
                   ],
                 }}
               />
@@ -744,8 +763,8 @@ function Dashboard({
               <span>
                 <i
                   style={{
-                    background: ["#176b57", "#73aa96", "#b8d5c9", "#dbe9e2"][
-                      index
+                    background: ["#24624b", "#d6a82c", "#8c7135", "#8aa99a"][
+                      index % 4
                     ],
                   }}
                 />
@@ -768,7 +787,6 @@ function Dashboard({
         <div className="panel-heading">
           <div>
             <h2>Recent transactions</h2>
-            <p>Your latest payment activity, in one place.</p>
           </div>
           <NavLink className="button-link" to="/payments">
             View all transactions
@@ -785,25 +803,30 @@ function Dashboard({
           />
         )}
       </section>
-      <div className="bottom-note">
-        <ShieldCheck size={14} /> Amounts shown in INR{" "}
-        <span>Every collection has a traceable financial record.</span>
-      </div>
     </>
   );
 }
-function Records({
-  base,
-  kind,
-  select,
-}: {
-  base: string;
-  kind: string;
-  select: (row: RecordRow) => void;
-}) {
+function Records({ base, kind, select }) {
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   const [page, setPage] = useState(1);
+  const isPayments = kind === "payments";
+  const requestedFilters = new URLSearchParams(useLocation().search);
+  const [status, setStatus] = useState(
+    isPayments && requestedFilters.get("status") === "proof" ? "proof" : "all",
+  );
+  const requestedSource = requestedFilters.get("source");
+  const [source, setSource] = useState(
+    isPayments && (requestedSource === "live" || requestedSource === "test")
+      ? requestedSource
+      : "all",
+  );
+  const summary = useQuery({
+    queryKey: [base, "overview", 30, source],
+    queryFn: () => api(base + "/overview?days=30&source=" + source),
+    enabled: isPayments,
+    staleTime: 0,
+  });
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebounced(search);
@@ -812,77 +835,161 @@ function Records({
     return () => clearTimeout(timer);
   }, [search]);
   const query = useQuery({
-    queryKey: [base, kind, debounced, page],
+    queryKey: [base, kind, debounced, page, status, source],
     queryFn: () =>
-      api<Collection>(
+      api(
         base +
           "/" +
           kind +
           "?search=" +
           encodeURIComponent(debounced) +
           "&page=" +
-          page,
+          page +
+          (isPayments ? "&status=" + status + "&source=" + source : ""),
       ),
+    refetchInterval: isPayments ? 15000 : false,
   });
   return (
-    <section className="panel">
-      {["payments", "customers", "products"].includes(kind) && (
-        <div className="table-toolbar">
-          <label className="search-box">
-            <Search size={17} />
-            <input
-              aria-label="Search records"
-              placeholder={"Search " + kind + "…"}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </label>
-          <span className="muted">{query.data?.total ?? 0} records</span>
-        </div>
+    <>
+      {isPayments && (
+        <section
+          className="transaction-summary"
+          aria-label="Payments in the last 30 days"
+        >
+          <div className="summary-label">
+            <span>Payment activity</span>
+            <small>Last 30 days</small>
+          </div>
+          <div>
+            <span>Collected</span>
+            <strong>{summary.data ? money(summary.data.captured) : "—"}</strong>
+          </div>
+          <div>
+            <span>Unconfirmed</span>
+            <strong>{summary.data ? money(summary.data.pending) : "—"}</strong>
+          </div>
+          <div>
+            <span>Transactions</span>
+            <strong>{summary.data?.count ?? "—"}</strong>
+          </div>
+        </section>
       )}
-      <ErrorMessage error={query.error} />
-      {query.isPending ? (
-        <div className="loading" role="status">
-          Loading records…
-        </div>
-      ) : (
-        <FinancialTable
-          rows={query.data?.items ?? []}
-          kind={kind}
-          select={select}
-        />
-      )}
-      <div className="pagination">
-        <span>Page {page}</span>
-        <div>
-          <button disabled={page === 1} onClick={() => setPage(page - 1)}>
-            Previous
-          </button>
-          <button
-            disabled={!query.data || page * 25 >= query.data.total}
-            onClick={() => setPage(page + 1)}
+      <section className={isPayments ? "panel transaction-panel" : "panel"}>
+        {isPayments && (
+          <div
+            className="transaction-filters"
+            role="group"
+            aria-label="Filter by payment status"
           >
-            Next
-          </button>
+            {[
+              ["all", "All transactions"],
+              ["proof", "Proof received"],
+              ["pending", "Pending"],
+              ["captured", "Paid"],
+              ["failed", "Failed"],
+            ].map(([key, label]) => (
+              <button
+                type="button"
+                key={key}
+                aria-pressed={status === key}
+                onClick={() => {
+                  setStatus(key);
+                  setPage(1);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {["payments", "customers", "products"].includes(kind) && (
+          <div className="table-toolbar">
+            <label className="search-box">
+              <Search size={17} />
+              <input
+                aria-label={isPayments ? "Search payments" : "Search records"}
+                placeholder={
+                  isPayments
+                    ? "Search by title or reference…"
+                    : "Search " + kind + "…"
+                }
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </label>
+            {isPayments && (
+              <select
+                aria-label="Payment source"
+                value={source}
+                onChange={(event) => {
+                  setSource(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="all">All sources</option>
+                <option value="live">Live payments</option>
+                <option value="test">Test payments</option>
+              </select>
+            )}
+            <span className="muted" aria-live="polite">
+              {query.data
+                ? `${query.data.total} ${query.data.total === 1 ? "record" : "records"}`
+                : ""}
+            </span>
+          </div>
+        )}
+        <ErrorMessage error={query.error} />
+        {query.isPending ? (
+          <div className="loading" role="status">
+            Loading records…
+          </div>
+        ) : isPayments &&
+          (status !== "all" || debounced || source !== "all") &&
+          query.data?.items.length === 0 ? (
+          <div className="empty">
+            <Search size={26} />
+            <h3>No matching transactions</h3>
+            <p>Try another reference or change the filters.</p>
+          </div>
+        ) : (
+          <FinancialTable
+            rows={query.data?.items ?? []}
+            kind={kind}
+            select={select}
+          />
+        )}
+        <div className="pagination">
+          <span>Page {page}</span>
+          <div>
+            <button disabled={page === 1} onClick={() => setPage(page - 1)}>
+              Previous
+            </button>
+            <button
+              disabled={!query.data || page * 25 >= query.data.total}
+              onClick={() => setPage(page + 1)}
+            >
+              Next
+            </button>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </>
   );
 }
-function Workspace({ me }: { me: Me }) {
+function Workspace({ me }) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const location = useLocation();
   const requestedOrg = new URLSearchParams(location.search).get("workspace");
   const [selectedOrg, setOrgId] = useState(me.organizations[0]?.id ?? "");
   const isEditing = location.pathname.startsWith("/payments/edit/");
   const isBuilder = location.pathname === "/payments/new" || isEditing;
-  const orgId = isEditing && me.organizations.some((item) => item.id === requestedOrg)
-    ? requestedOrg!
-    : selectedOrg;
+  const orgId =
+    isEditing && me.organizations.some((item) => item.id === requestedOrg)
+      ? requestedOrg
+      : selectedOrg;
   const [days, setDays] = useState(30);
-  const [form, setForm] = useState<string | null>(null);
-  const [selected, setSelected] = useState<RecordRow | null>(null);
+  const [form, setForm] = useState(null);
+  const [selected, setSelected] = useState(null);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [help, setHelp] = useState(false);
   const [theme, setTheme] = useState(
@@ -899,7 +1006,8 @@ function Workspace({ me }: { me: Me }) {
     localStorage.setItem("finledger-theme", theme);
     return () => media.removeEventListener("change", apply);
   }, [theme]);
-  const path = location.pathname.slice(1) || "overview";
+  const path = location.pathname.slice(1);
+  const isHome = path === "";
   const current = navigation
     .flatMap((group) => group.items)
     .find((item) => item.path === path);
@@ -908,12 +1016,16 @@ function Workspace({ me }: { me: Me }) {
   const writable = ["owner", "administrator", "finance_manager"].includes(
     org?.role ?? "",
   );
+  function openPayment(row) {
+    resolve.reset();
+    setSelected(row);
+  }
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: [base] });
   };
   const resolve = useMutation({
-    mutationFn: (outcome: string) =>
-      api<RecordRow>(base + "/payments/" + selected?.id + "/simulate", {
+    mutationFn: (outcome) =>
+      api(base + "/payments/" + selected?.id + "/simulate", {
         outcome,
       }),
     onSuccess: (row) => {
@@ -928,14 +1040,29 @@ function Workspace({ me }: { me: Me }) {
       window.location.assign("/");
     },
   });
-  if (!current && !isBuilder) return <Navigate to="/overview" replace />;
+  if (!current && !isBuilder) return <Navigate to="/" replace />;
   return (
     <div className="shell">
-      {mobileMenu && <button className="nav-scrim" aria-label="Close navigation" onClick={() => setMobileMenu(false)} />}
+      {mobileMenu && (
+        <button
+          className="nav-scrim"
+          aria-label="Close navigation"
+          onClick={() => setMobileMenu(false)}
+        />
+      )}
       <aside className={mobileMenu ? "sidebar mobile-open" : "sidebar"}>
-        <Brand />
+        <Link
+          to="/"
+          className="brand-home"
+          aria-label="FinLedger home"
+          onClick={() => setMobileMenu(false)}
+        >
+          <Brand />
+        </Link>
         <div className="org-switch">
-          <span className="workspace-icon">{(org?.name || "W").slice(0, 1).toUpperCase()}</span>
+          <span className="workspace-icon">
+            {(org?.name || "W").slice(0, 1).toUpperCase()}
+          </span>
           <select
             aria-label="Organization"
             disabled={isEditing}
@@ -954,9 +1081,15 @@ function Workspace({ me }: { me: Me }) {
           <ChevronDown size={14} />
         </div>
         <nav aria-label="Workspace navigation">
-          {writable && <NavLink to="/payments/new" className="rail-create" onClick={() => setMobileMenu(false)}>
-            <Plus size={18} /> Create form
-          </NavLink>}
+          {writable && (
+            <NavLink
+              to="/payments/new"
+              className="rail-create"
+              onClick={() => setMobileMenu(false)}
+            >
+              <Plus size={18} /> Create form
+            </NavLink>
+          )}
           {navigation.map((group) => (
             <div className="nav-group" key={group.group}>
               <span className="nav-heading">{group.group}</span>
@@ -1019,101 +1152,112 @@ function Workspace({ me }: { me: Me }) {
             >
               <Menu size={20} />
             </button>
-            <span className="topbar-workspace">{org?.name || "Workspace"}</span>
+            {isHome ? (
+              <span className="topbar-workspace">Workspace</span>
+            ) : (
+              <Link to="/" className="breadcrumb-home">
+                Home
+              </Link>
+            )}
             <span aria-hidden="true">/</span>
-            <strong>{isBuilder ? (isEditing ? "Edit form" : "Create form") : current?.label}</strong>
+            <strong>
+              {isBuilder
+                ? isEditing
+                  ? "Edit form"
+                  : "Create form"
+                : current?.label}
+            </strong>
           </div>
           <div className="topbar-right">
-            {isBuilder && !mobileMenu && <NavLink to="/overview" className="topbar-overview"><LayoutDashboard size={16} /> Overview</NavLink>}
+            {isBuilder && !mobileMenu && (
+              <NavLink to="/overview" className="topbar-overview">
+                <LayoutDashboard size={16} /> Overview
+              </NavLink>
+            )}
             <span className="currency-label">INR</span>
           </div>
         </header>
         <main className={isBuilder ? "content workspace-editor" : "content"}>
-          {isBuilder ? (isEditing ? <EditBuilder me={me} pageId={path.slice(14)} /> : (
-            <Builder key={orgId} me={me} initialOrg={orgId} />
-          )) : <>
-          <div className="page-heading">
-            <div>
-              <h1>
-                {path === "overview" ? "Business overview" : current?.label}
-              </h1>
-              <p>
-                {path === "overview"
-                  ? "A clear picture of your payments and financial activity."
-                  : path === "ledger"
-                    ? "Balanced, immutable postings for every captured payment."
-                    : path === "activity"
-                      ? "A traceable history of changes in this workspace."
-                      : path === "payment-pages" ? "Publish forms, share links, and review responses."
-                      : path === "payments" ? "Review transactions and customer payment proof."
-                      : path === "customers" ? "Manage the people and businesses you collect from."
-                      : "Manage items and prices for your business."}
-              </p>
-            </div>
-            <div className="heading-actions">
-              {path === "overview" && (
-                <select
-                  aria-label="Reporting period"
-                  value={days}
-                  onChange={(event) => setDays(Number(event.target.value))}
-                >
-                  <option value={7}>Last 7 days</option>
-                  <option value={30}>Last 30 days</option>
-                  <option value={90}>Last 90 days</option>
-                  <option value={365}>Last year</option>
-                </select>
-              )}
-              {["overview", "payments"].includes(path) && (
-                <a className="button-link" href={"/api/v1" + base + "/export"}>
-                  <Download size={15} />
-                  Export
-                </a>
-              )}
-              {writable &&
-                ["overview", "payments", "customers", "products"].includes(
-                  path,
-                ) && (
-                  <button
-                    className="primary"
-                    onClick={() =>
-                      path === "overview" || path === "payments"
-                        ? navigate("/payments/new")
-                        : setForm(path)
-                    }
-                  >
-                    <Plus size={16} />
-                    {path === "customers"
-                      ? "Add customer"
-                      : path === "products"
-                        ? "Add product"
-                        : "Create payment"}
-                  </button>
-                )}
-            </div>
-          </div>
-          {path === "payment-pages" ? (
-            <PageLibrary base={base} />
-          ) : path === "overview" ? (
-            <Dashboard
+          {isHome ? (
+            <WorkspaceHome
+              organization={org?.name}
+              writable={writable}
               base={base}
               days={days}
-              select={(row) => {
-                resolve.reset();
-                setSelected(row);
-              }}
+              setDays={setDays}
+              select={openPayment}
             />
+          ) : isBuilder ? (
+            isEditing ? (
+              <EditBuilder me={me} pageId={path.slice(14)} />
+            ) : (
+              <Builder key={orgId} me={me} initialOrg={orgId} />
+            )
           ) : (
-            <Records
-              key={base + path}
-              base={base}
-              kind={path}
-              select={(row) => {
-                resolve.reset();
-                setSelected(row);
-              }}
-            />
+            <>
+              <div className="page-heading">
+                <div>
+                  <h1>
+                    {path === "overview" ? "Business overview" : current?.label}
+                  </h1>
+                  <p>
+                    {path === "overview"
+                      ? "A clear picture of your payments and financial activity."
+                      : path === "ledger"
+                        ? "Balanced, immutable postings for every captured payment."
+                        : path === "activity"
+                          ? "A traceable history of changes in this workspace."
+                          : path === "payment-pages"
+                            ? "Publish forms, share links, and review responses."
+                            : path === "payments"
+                              ? "Review transactions and customer payment proof."
+                              : path === "customers"
+                                ? "Manage the people and businesses you collect from."
+                                : "Manage items and prices for your business."}
+                  </p>
+                </div>
+                <div className="heading-actions">
+                  {writable && ["overview", "payments"].includes(path) && (
+                    <Link className="primary button-link" to="/payments/new">
+                      <Plus size={16} /> Create form
+                    </Link>
+                  )}
+                  {["overview", "payments"].includes(path) && (
+                    <a
+                      className="button-link"
+                      href={"/api/v1" + base + "/export"}
+                    >
+                      <Download size={15} />
+                      Export
+                    </a>
+                  )}
+                  {writable && ["customers", "products"].includes(path) && (
+                    <button className="primary" onClick={() => setForm(path)}>
+                      <Plus size={16} />
+                      {path === "customers" ? "Add customer" : "Add product"}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {path === "payment-pages" ? (
+                <PageLibrary base={base} />
+              ) : path === "overview" ? (
+                <Dashboard
+                  base={base}
+                  days={days}
+                  setDays={setDays}
+                  select={openPayment}
+                />
+              ) : (
+                <Records
+                  key={base + path + location.search}
+                  base={base}
+                  kind={path}
+                  select={openPayment}
+                />
+              )}
+            </>
           )}
-          </>}
         </main>
       </div>
       <Modal
@@ -1138,14 +1282,24 @@ function Workspace({ me }: { me: Me }) {
       </Modal>
       <Modal
         open={!!selected}
-        close={() => { setSelected(null); resolve.reset(); }}
+        close={() => {
+          setSelected(null);
+          resolve.reset();
+        }}
         title="Payment details"
+        drawer
       >
         {selected && (
           <>
             <div className="detail-amount">
               {money(selected.amount ?? 0)}
-              <Status state={selected.upi_proof_received && selected.state === "pending" ? "proof" : selected.state} />
+              <Status
+                state={
+                  selected.upi_proof_received && selected.state === "pending"
+                    ? "proof"
+                    : selected.state
+                }
+              />
             </div>
             <dl>
               <dt>Description</dt>
@@ -1153,64 +1307,99 @@ function Workspace({ me }: { me: Me }) {
               <dt>Payment ID</dt>
               <dd className="mono">{selected.id}</dd>
               <dt>Evidence</dt>
-              <dd>{selected.evidence === "upi_direct" ? "Direct UPI" : selected.evidence === "razorpay_live" ? "Razorpay" : selected.evidence === "razorpay_test" ? "Razorpay test" : "Sandbox simulation"}</dd>
-              {(selected.upi_claim || selected.provider_payment_id) && <>
-                <dt>Payment reference</dt>
-                <dd className="mono">{selected.upi_bank_reference || selected.upi_claim || selected.provider_payment_id}</dd>
-              </>}
+              <dd>
+                {selected.evidence === "upi_direct"
+                  ? "Direct UPI"
+                  : selected.evidence === "razorpay_live"
+                    ? "Razorpay"
+                    : selected.evidence === "razorpay_test"
+                      ? "Razorpay test"
+                      : "Sandbox simulation"}
+              </dd>
+              {(selected.upi_claim || selected.provider_payment_id) && (
+                <>
+                  <dt>Payment reference</dt>
+                  <dd className="mono">
+                    {selected.upi_bank_reference ||
+                      selected.upi_claim ||
+                      selected.provider_payment_id}
+                  </dd>
+                </>
+              )}
               <dt>Method</dt>
               <dd>{selected.method}</dd>
               <dt>Recorded</dt>
               <dd>{new Date(selected.created_at).toLocaleString()}</dd>
             </dl>
             <ErrorMessage error={resolve.error} />
-            {selected.evidence === "upi_direct" && (
-              selected.upi_proof_received ? (
+            {selected.evidence === "upi_direct" &&
+              (selected.upi_proof_received ? (
                 <figure className="upi-evidence">
                   <figcaption>Customer payment screenshot</figcaption>
-                  <a href={"/api/v1" + base + "/payments/" + selected.id + "/upi-proof"}
-                    target="_blank" rel="noopener noreferrer">
-                    <img src={"/api/v1" + base + "/payments/" + selected.id + "/upi-proof"}
-                      alt="Customer-submitted UPI screenshot" />
+                  <a
+                    href={
+                      "/api/v1" +
+                      base +
+                      "/payments/" +
+                      selected.id +
+                      "/upi-proof"
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <img
+                      src={
+                        "/api/v1" +
+                        base +
+                        "/payments/" +
+                        selected.id +
+                        "/upi-proof"
+                      }
+                      alt="Customer-submitted UPI screenshot"
+                    />
                     <span>Open full-size screenshot</span>
                   </a>
                 </figure>
-              ) : <p className="notice">{selected.upi_claim ? "Reference received. No screenshot attached." : "No proof submitted yet."}</p>
-            )}
-            {selected.state === "pending" && writable && selected.evidence === "sandbox" && (
-              <>
+              ) : (
                 <p className="notice">
-                  Choose a sandbox outcome. Capture posts a balanced journal
-                  entry atomically.
+                  {selected.upi_claim
+                    ? "Reference received. No screenshot attached."
+                    : "No proof submitted yet."}
                 </p>
-                <footer>
-                  <button
-                    disabled={resolve.isPending}
-                    onClick={() => resolve.mutate("failed")}
-                  >
-                    Simulate failure
-                  </button>
-                  <button
-                    className="primary"
-                    disabled={resolve.isPending}
-                    onClick={() => resolve.mutate("captured")}
-                  >
-                    {resolve.isPending ? "Processing…" : "Simulate capture"}
-                  </button>
-                </footer>
-              </>
-            )}
+              ))}
+            {selected.state === "pending" &&
+              writable &&
+              selected.evidence === "sandbox" && (
+                <>
+                  <p className="notice">
+                    Choose a sandbox outcome. Capture posts a balanced journal
+                    entry atomically.
+                  </p>
+                  <footer>
+                    <button
+                      disabled={resolve.isPending}
+                      onClick={() => resolve.mutate("failed")}
+                    >
+                      Simulate failure
+                    </button>
+                    <button
+                      className="primary"
+                      disabled={resolve.isPending}
+                      onClick={() => resolve.mutate("captured")}
+                    >
+                      {resolve.isPending ? "Processing…" : "Simulate capture"}
+                    </button>
+                  </footer>
+                </>
+              )}
           </>
         )}
       </Modal>
-      <Modal
-        open={help}
-        close={() => setHelp(false)}
-        title="Using FinLedger"
-      >
+      <Modal open={help} close={() => setHelp(false)} title="Using FinLedger">
         <p>
-          Create a form to collect payments, then use Overview to follow collections.
-          Open Payments to review a transaction or review a customer’s direct UPI payment proof.
+          Create a form to collect payments, then use Overview to follow
+          collections. Open Payments to review a transaction or review a
+          customer’s direct UPI payment proof.
         </p>
         <p>
           Captured payments create immutable journal entries. Collections are
@@ -1229,11 +1418,11 @@ function Workspace({ me }: { me: Me }) {
   );
 }
 function AuthenticatedApp() {
-  const route = useLocation().pathname;
+  const navigate = useNavigate();
   const me = useQuery({
     queryKey: ["me"],
     queryFn: async () => {
-      const result = await api<Me>("/auth/me");
+      const result = await api("/auth/me");
       setCsrf(result.csrf);
       return result;
     },
@@ -1243,11 +1432,11 @@ function AuthenticatedApp() {
     return (
       <Auth
         onDone={() => {
+          navigate("/", { replace: true });
           void me.refetch();
         }}
       />
     );
-  if (route === "/") return <Navigate to="/payments/new" replace />;
   return <Workspace me={me.data} />;
 }
 function App() {
@@ -1255,7 +1444,7 @@ function App() {
   if (path.startsWith("/pay/")) return <PublicCheckout token={path.slice(5)} />;
   return <AuthenticatedApp />;
 }
-createRoot(document.getElementById("root")!).render(
+createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <QueryClientProvider client={client}>
       <BrowserRouter>

@@ -14,12 +14,10 @@ describe("currency input", () => {
     },
   );
 });
-
 describe("api cold-start wakeup retry", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
-
   it("retries transient 503 responses on GET requests during wakeup", async () => {
     const fetchMock = vi
       .fn()
@@ -31,17 +29,20 @@ describe("api cold-start wakeup retry", () => {
         }),
       );
     vi.stubGlobal("fetch", fetchMock);
-    const result = await api<{ status: string }>("/health/live", undefined, undefined, [1, 1]);
+    const result = await api("/health/live", undefined, undefined, [1, 1]);
     expect(result.status).toBe("ok");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
-
   it("does not automatically retry POST mutations on 503", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValue(new Response(JSON.stringify({ detail: "Waking" }), { status: 503 }));
+      .mockResolvedValue(
+        new Response(JSON.stringify({ detail: "Waking" }), { status: 503 }),
+      );
     vi.stubGlobal("fetch", fetchMock);
-    await expect(api("/auth/login", { email: "a@b.com", password: "x" })).rejects.toThrow("Waking");
+    await expect(
+      api("/auth/login", { email: "a@b.com", password: "x" }),
+    ).rejects.toThrow("Waking");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

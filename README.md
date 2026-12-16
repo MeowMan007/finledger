@@ -1,6 +1,6 @@
 # FinLedger
 
-Financial operations workspace built with React, TypeScript, FastAPI and SQLAlchemy. This repository currently delivers the initial sandbox foundation. The complete requested product remains in development.
+Financial operations workspace built with Python (FastAPI), SQLAlchemy, and a React frontend written in JavaScript. This repository currently delivers the initial sandbox foundation. The complete requested product remains in development.
 
 ![FinLedger overview using synthetic sandbox records](docs/screenshots/overview.png)
 
